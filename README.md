@@ -244,15 +244,4 @@ By default the serverless SPA talks directly to `/solr` on localhost (ideal for 
 
 ---
 
-## Publishing the Marketing Website (GitHub Pages)
-
-A self-contained, zero-build single-page marketing site lives in [`site/`](site/index.html) along with a ready-to-use workflow in [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
-
-To publish it on GitHub Pages:
-1. Open your repository **Settings → Pages**.
-2. Under **Build and deployment → Source**, choose **GitHub Actions**.
-3. Push to `master` (or run the **Deploy FacetDash Site to GitHub Pages** workflow manually).
-
----
-
 *FacetDash is an independent open-source project powered by Apache Solr. Apache, Apache Solr, and Apache ECharts are trademarks of the Apache Software Foundation.*
