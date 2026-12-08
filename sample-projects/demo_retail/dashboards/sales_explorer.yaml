@@ -3,7 +3,12 @@ title: Retail Sales Explorer
 description: Endeca-style guided navigation & real-time faceted analytics over retail orders
 default_search:
   fields: ["txt_title^3", "_text_"]
-  placeholder: "Search products, brands, or keywords (e.g. noise cancelling)..."
+  placeholder: "Search products, brands, or aliases (e.g. anc, wireless)..."
+curation:
+  synonyms:
+    anc: "noise cancelling"
+    vac: "vacuum"
+    laptop: "ultrabooks"
 default_rollup:
   enabled: false
   field: rollup_id

@@ -4,6 +4,28 @@ function escapeSolrValue(v) {
   return String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+/**
+ * Expands declarative dashboard synonyms (e.g. { anc: "noise cancelling" })
+ * into Solr edismax OR clauses without requiring a Solr schema reload.
+ */
+function expandSynonyms(rawQuery, synonyms) {
+  if (!rawQuery || !synonyms || typeof synonyms !== "object") return rawQuery;
+  const entries = Object.entries(synonyms);
+  if (entries.length === 0) return rawQuery;
+  let expanded = rawQuery;
+  for (const [term, alias] of entries) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`\\b${escaped}\\b`, "gi");
+    if (re.test(expanded)) {
+      const replacement = Array.isArray(alias)
+        ? `("${escapeSolrValue(term)}" OR ${alias.map((a) => `"${escapeSolrValue(a)}"`).join(" OR ")})`
+        : `("${escapeSolrValue(term)}" OR "${escapeSolrValue(alias)}")`;
+      expanded = expanded.replace(re, replacement);
+    }
+  }
+  return expanded;
+}
+
 export function createInitialState(dashboard, overrides = null) {
   const base = {
     q: "",
@@ -30,12 +52,14 @@ export function createInitialState(dashboard, overrides = null) {
   };
 }
 
-export function compileSolrQuery(dashboard, state) {
+function buildFilterQueries(dashboard, state) {
   const fq = [];
-  const facet = {};
-  const derivedMap = {};
 
-  // 1. Filters -> tagged Solr filter queries
+  // Optional dashboard-level default filters (hidden from breadcrumbs)
+  for (const df of dashboard.curation?.default_filters || []) {
+    if (df) fq.push(df);
+  }
+
   for (const [field, values] of Object.entries(state.filters || {})) {
     if (!values || values.length === 0) continue;
     const fDef = (dashboard.facets || []).find((f) => f.field === field);
@@ -59,6 +83,14 @@ export function compileSolrQuery(dashboard, state) {
     const rSort = dashboard.default_rollup.sort ? ` sort='${dashboard.default_rollup.sort}'` : "";
     fq.push(`{!collapse field=${rField}${rSort}}`);
   }
+
+  return fq;
+}
+
+export function compileSolrQuery(dashboard, state) {
+  const fq = buildFilterQueries(dashboard, state);
+  const facet = {};
+  const derivedMap = {};
 
   // 2. Global KPIs
   for (const kpi of dashboard.kpis || []) {
@@ -116,20 +148,16 @@ export function compileSolrQuery(dashboard, state) {
       if (subFacet) obj.facet = subFacet;
       facet[key] = obj;
     } else {
+      const searchStr = state.facetSearch?.[f.field]?.trim();
       const obj = {
         type: "terms",
         field: f.field,
-        limit,
+        limit: searchStr ? Math.max(limit, 250) : limit,
         numBuckets: true,
         mincount: 1,
         sort: sortClause,
       };
       if (excludeTag) obj.domain = { excludeTags: excludeTag };
-      const searchStr = state.facetSearch?.[f.field]?.trim();
-      if (searchStr) {
-        obj.contains = searchStr;
-        obj.containsIgnoreCase = true;
-      }
       if (subFacet) obj.facet = subFacet;
       facet[key] = obj;
     }
@@ -199,11 +227,33 @@ export function compileSolrQuery(dashboard, state) {
   }
 
   const pageSize = dashboard.records_table?.page_size || 25;
-  const searchQuery = state.q && state.q.trim().length > 0 ? state.q.trim() : "*:*";
+  const rawQuery = state.q && state.q.trim().length > 0 ? state.q.trim() : "*:*";
+  const searchQuery = rawQuery === "*:*" ? "*:*" : expandSynonyms(rawQuery, dashboard.curation?.synonyms);
+
   const params = { fq };
+  const bq = [...(dashboard.curation?.boost_queries || [])];
+  for (const pinId of dashboard.curation?.pin_ids || []) {
+    bq.push(`id:"${escapeSolrValue(pinId)}"^10000`);
+  }
+
   if (searchQuery !== "*:*") {
     params.defType = "edismax";
     params.qf = (dashboard.default_search?.fields || ["_text_"]).join(" ");
+    if (bq.length > 0) params.bq = bq;
+    // Highlight matching terms in primary text columns
+    const textCols = (dashboard.records_table?.columns || [])
+      .map((c) => c.field)
+      .filter((f) => f.startsWith("txt_"));
+    if (textCols.length > 0) {
+      params.hl = true;
+      params["hl.fl"] = textCols.join(",");
+      params["hl.simple.pre"] = "[[HL]]";
+      params["hl.simple.post"] = "[[/HL]]";
+      params["hl.fragsize"] = 0;
+    }
+  } else if (bq.length > 0) {
+    params.defType = "edismax";
+    params.bq = bq;
   }
 
   const solrPayload = {
@@ -218,9 +268,69 @@ export function compileSolrQuery(dashboard, state) {
   return { solrPayload, derivedMap };
 }
 
-export function parseSolrResponse(dashboard, raw, derivedMap) {
+/**
+ * Lightweight Endeca-style Typeahead query returning matching dimension refinements
+ * AND top product titles in a single fast Solr call.
+ */
+export function compileTypeaheadQuery(dashboard, term) {
+  const clean = term.trim();
+  const expanded = expandSynonyms(clean, dashboard.curation?.synonyms);
+  const prefixQuery = expanded === clean && !clean.endsWith("*") && /[a-zA-Z0-9]$/.test(clean)
+    ? `${clean}*`
+    : expanded;
+
+  const searchableFields = (dashboard.facets || [])
+    .filter((f) => f.type === "terms")
+    .slice(0, 3)
+    .map((f) => f.field);
+
+  const titleField = (dashboard.records_table?.columns || []).find((c) => c.field.startsWith("txt_"))?.field || "txt_title";
+  return {
+    query: prefixQuery,
+    limit: 5,
+    fields: ["id", titleField],
+    params: {
+      defType: "edismax",
+      qf: (dashboard.default_search?.fields || ["_text_"]).join(" "),
+      fq: dashboard.default_rollup?.field ? [`{!collapse field=${dashboard.default_rollup.field}}`] : [],
+      facet: "true",
+      "facet.field": searchableFields,
+      "facet.contains": clean,
+      "facet.contains.ignoreCase": "true",
+      "facet.limit": 4,
+      "facet.mincount": 1,
+    },
+  };
+}
+
+/**
+ * Builds form-encoded parameters to download the exact current filtered slice
+ * directly from Solr's native CSV response writer (wt=csv) — zero backend required.
+ */
+export function buildCsvExportParams(dashboard, state, maxRows = 50000) {
+  const fq = buildFilterQueries(dashboard, state);
+  const rawQuery = state.q && state.q.trim().length > 0 ? state.q.trim() : "*:*";
+  const searchQuery = rawQuery === "*:*" ? "*:*" : expandSynonyms(rawQuery, dashboard.curation?.synonyms);
+  const cols = (dashboard.records_table?.columns || []).map((c) => c.field);
+
+  const form = new URLSearchParams();
+  form.set("wt", "csv");
+  form.set("q", searchQuery);
+  form.set("rows", String(maxRows));
+  form.set("sort", state.sort || dashboard.records_table?.default_sort || "score desc");
+  if (cols.length > 0) form.set("fl", cols.join(","));
+  if (searchQuery !== "*:*") {
+    form.set("defType", "edismax");
+    form.set("qf", (dashboard.default_search?.fields || ["_text_"]).join(" "));
+  }
+  for (const f of fq) form.append("fq", f);
+  return form;
+}
+
+export function parseSolrResponse(dashboard, raw, derivedMap, state = null) {
   const numFound = raw?.response?.numFound ?? 0;
   const docs = raw?.response?.docs ?? [];
+  const highlighting = raw?.highlighting || {};
   const qTime = raw?.responseHeader?.QTime ?? 0;
   const facetsRaw = raw?.facets || {};
 
@@ -244,7 +354,8 @@ export function parseSolrResponse(dashboard, raw, derivedMap) {
   // Parse Sidebar Facets
   const facets = (dashboard.facets || []).map((f) => {
     const rawF = facetsRaw[`f_${f.field}`] || {};
-    const buckets = (rawF.buckets || []).map((b) => {
+    const searchNeedle = state?.facetSearch?.[f.field]?.trim()?.toLowerCase() || "";
+    let buckets = (rawF.buckets || []).map((b) => {
       let label = String(b.val);
       if (f.type === "hierarchy") {
         const parts = label.split("/");
@@ -261,8 +372,11 @@ export function parseSolrResponse(dashboard, raw, derivedMap) {
         metricVal: b.m ?? null,
       };
     });
+    if (searchNeedle) {
+      buckets = buckets.filter((b) => b.label.toLowerCase().includes(searchNeedle));
+    }
     const maxMetric = buckets.reduce((acc, b) => Math.max(acc, Number(b.metricVal ?? b.count ?? 0)), 0);
-    const numBuckets = rawF.numBuckets ?? buckets.length;
+    const numBuckets = searchNeedle ? buckets.length : (rawF.numBuckets ?? buckets.length);
     return { def: f, buckets, maxMetric, numBuckets };
   });
 
@@ -311,5 +425,5 @@ export function parseSolrResponse(dashboard, raw, derivedMap) {
     return { def: pv, cols: colOrder, rows };
   });
 
-  return { numFound, qTime, docs, kpis, facets, charts, pivots };
+  return { numFound, qTime, docs, highlighting, kpis, facets, charts, pivots };
 }

@@ -67,6 +67,19 @@ fun main(args: Array<String>) {
             if (!solr.isAlive()) fail("Cannot reach Solr at $solrUrl. Start the engine first.")
             ProjectValidator.printStats(project, projectsDir.resolve(project), solr)
         }
+        "optimize" -> {
+            val project = positional.firstOrNull() ?: fail("Usage: flow optimize <project-name> [--segments 4]")
+            val segments = options["segments"]?.toIntOrNull() ?: 4
+            val solr = SolrHttpClient(solrUrl)
+            if (!solr.isAlive()) fail("Cannot reach Solr at $solrUrl. Start the engine first.")
+            val before = solr.getCoreInfo(project) ?: fail("Core '$project' is not loaded in Solr.")
+            println("== Optimizing '$project' (${before.segmentCount} segments -> max $segments segments) ==")
+            val t0 = System.nanoTime()
+            solr.optimize(project, segments)
+            val sec = (System.nanoTime() - t0) / 1_000_000_000.0
+            val after = solr.getCoreInfo(project)!!
+            println(String.format(java.util.Locale.US, "== Done in %.2fs: %d segments (%.1f MB) ==", sec, after.segmentCount, after.sizeInBytes / 1_048_576.0))
+        }
         "run" -> {
             val project = positional.firstOrNull() ?: fail("Usage: flow run <project-name>")
             val solr = SolrHttpClient(solrUrl)
@@ -167,6 +180,7 @@ private fun printUsage() {
           init <project>                      Create a new swap-ready project (data/, flow/, dashboards/)
           validate <project>                  Validate flow.yaml, CSV headers, transform script, and dashboards
           stats <project>                     Show live Solr core stats (docs, size, segments, dashboards)
+          optimize <project> [--segments N]   Merge Lucene segments for faster analytics (default: 4)
           generate <project> [--rows N]       Generate synthetic retail CSV (default 5,000,000 rows)
           run <project>                       Stream-ingest CSV(s) via flow/flow.yaml into Solr
           bench <project> [--iterations N]    Run Endeca faceted analytics benchmark suite

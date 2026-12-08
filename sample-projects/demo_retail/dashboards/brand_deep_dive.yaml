@@ -3,7 +3,11 @@ title: Brand & Product Rollup Deep Dive
 description: Product-level (SKU) rolled-up exploration with Brand × Region revenue matrix
 default_search:
   fields: ["txt_title^3", "_text_"]
-  placeholder: "Search SKUs or brands (e.g. wireless headphones)..."
+  placeholder: "Search SKUs, brands, or aliases (e.g. anc, vac)..."
+curation:
+  synonyms:
+    anc: "noise cancelling"
+    vac: "vacuum"
 default_rollup:
   enabled: true
   field: rollup_id
@@ -43,9 +47,15 @@ facets:
 
 charts:
   - id: rev_by_channel
-    title: Revenue by Sales Channel
-    type: bar
+    title: Revenue Share by Sales Channel
+    type: donut
     facet: { field: dim_channel, type: terms, limit: 6, sort_by: "revenue desc" }
+    metrics:
+      - { id: revenue, expr: "sum(num_revenue)", label: "Revenue", format: currency }
+  - id: top_brands_hbar
+    title: Top 8 Brands by Top-Order Revenue
+    type: horizontal_bar
+    facet: { field: dim_brand, type: terms, limit: 8, sort_by: "revenue desc" }
     metrics:
       - { id: revenue, expr: "sum(num_revenue)", label: "Revenue", format: currency }
 

@@ -44,6 +44,13 @@
     <queryResultMaxDocsCached>200</queryResultMaxDocsCached>
     <useColdSearcher>false</useColdSearcher>
     <maxWarmingSearchers>2</maxWarmingSearchers>
+
+    <!-- Autowarm OS page cache & filterCache on startup for snappy first queries -->
+    <listener event="firstSearcher" class="solr.QuerySenderListener">
+      <arr name="queries">
+        <lst><str name="q">*:*</str><str name="rows">0</str></lst>
+      </arr>
+    </listener>
   </query>
 
   <requestDispatcher>

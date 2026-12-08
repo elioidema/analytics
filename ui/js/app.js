@@ -1,7 +1,13 @@
 import { html, render, useState, useEffect, useCallback, useRef } from "../vendor/htm-preact.mjs";
 import { listProjects, listDashboards, loadDashboard } from "./discovery.js";
 import { readUrlState, writeUrlState } from "./state.js";
-import { createInitialState, compileSolrQuery, parseSolrResponse } from "./solr-compiler.js";
+import {
+  createInitialState,
+  compileSolrQuery,
+  compileTypeaheadQuery,
+  buildCsvExportParams,
+  parseSolrResponse,
+} from "./solr-compiler.js";
 import { formatValue } from "./metrics.js";
 import { ChartCard } from "./components/ChartCard.js";
 import { PivotCard } from "./components/PivotCard.js";
@@ -25,7 +31,10 @@ function App() {
   const [lastPayload, setLastPayload] = useState(null);
   const [showDiag, setShowDiag] = useState(false);
   const [selectedDoc, setSelectedDoc] = useState(null);
+  const [suggestions, setSuggestions] = useState(null);
+  const [exporting, setExporting] = useState(false);
   const debounceTimers = useRef({});
+  const taTimer = useRef(null);
 
   // 1. Discover projects from Solr cores on startup (honoring ?p= from URL)
   useEffect(() => {
@@ -125,7 +134,7 @@ function App() {
       .then((raw) => {
         if (controller.signal.aborted) return;
         setRoundTripMs(Math.round(performance.now() - t0));
-        setResult(parseSolrResponse(dashboard, raw, derivedMap));
+        setResult(parseSolrResponse(dashboard, raw, derivedMap, navState));
       })
       .catch((e) => {
         if (e.name !== "AbortError" && !controller.signal.aborted) setError(e.message);
@@ -231,9 +240,89 @@ function App() {
     }));
   };
 
+  const handleSearchInput = (val) => {
+    setSearchDraft(val);
+    clearTimeout(taTimer.current);
+    if (!project || !dashboard || val.trim().length < 2) {
+      setSuggestions(null);
+      return;
+    }
+    taTimer.current = setTimeout(async () => {
+      try {
+        const payload = compileTypeaheadQuery(dashboard, val);
+        const resp = await fetch(`/solr/${encodeURIComponent(project)}/query`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!resp.ok) return;
+        const raw = await resp.json();
+        const dims = [];
+        const facetFields = raw.facet_counts?.facet_fields || {};
+        for (const f of (dashboard.facets || []).filter((x) => x.type === "terms").slice(0, 3)) {
+          const pairs = facetFields[f.field] || [];
+          for (let i = 0; i < pairs.length; i += 2) {
+            dims.push({ field: f.field, label: f.label, val: String(pairs[i]), count: Number(pairs[i + 1]) });
+          }
+        }
+        const titleField = (dashboard.records_table?.columns || []).find((c) => c.field.startsWith("txt_"))?.field || "txt_title";
+        const titles = (raw.response?.docs || [])
+          .map((d) => d[titleField])
+          .filter(Boolean);
+        if (dims.length > 0 || titles.length > 0) {
+          setSuggestions({ dims: dims.slice(0, 6), titles });
+        } else {
+          setSuggestions(null);
+        }
+      } catch {
+        setSuggestions(null);
+      }
+    }, 180);
+  };
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
+    setSuggestions(null);
     setNavState((prev) => ({ ...prev, q: searchDraft, page: 0 }));
+  };
+
+  const handleExportCsv = async () => {
+    if (!project || !dashboard || !navState || exporting) return;
+    setExporting(true);
+    try {
+      const form = buildCsvExportParams(dashboard, navState, 50000);
+      const resp = await fetch(`/solr/${encodeURIComponent(project)}/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+      });
+      if (!resp.ok) throw new Error(`CSV export failed (HTTP ${resp.status})`);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project}_${dashboard.id || "export"}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const renderHighlighted = (text) => {
+    const str = String(text ?? "—");
+    if (!str.includes("[[HL]]")) return str;
+    const parts = str.split(/(\[\[HL\]\].*?\[\[\/HL\]\])/g);
+    return parts.map((part) => {
+      if (part.startsWith("[[HL]]") && part.endsWith("[[/HL]]")) {
+        return html`<mark class="hl-mark">${part.slice(6, -7)}</mark>`;
+      }
+      return part;
+    });
   };
 
   const clearAll = () => {
@@ -282,13 +371,52 @@ function App() {
         `}
 
         <form class="search-form" onSubmit=${handleSearchSubmit}>
-          <input
-            class="search-input"
-            type="text"
-            value=${searchDraft}
-            onInput=${(e) => setSearchDraft(e.target.value)}
-            placeholder=${dashboard?.default_search?.placeholder || "Search..."}
-          />
+          <div class="search-wrap">
+            <input
+              class="search-input"
+              type="text"
+              value=${searchDraft}
+              onInput=${(e) => handleSearchInput(e.target.value)}
+              onKeyDown=${(e) => { if (e.key === "Escape") setSuggestions(null); }}
+              onBlur=${() => setTimeout(() => setSuggestions(null), 180)}
+              placeholder=${dashboard?.default_search?.placeholder || "Search..."}
+            />
+            ${suggestions && html`
+              <div class="typeahead-menu" onMouseDown=${(e) => e.preventDefault()}>
+                ${suggestions.dims.length > 0 && html`
+                  <div class="ta-section">Matching Refinements</div>
+                  ${suggestions.dims.map((d) => html`
+                    <div
+                      class="ta-item"
+                      onClick=${() => {
+                        setSuggestions(null);
+                        setSearchDraft("");
+                        toggleTerm(d.field, d.val);
+                      }}
+                    >
+                      <span><span class="ta-badge">${d.label}</span> ${d.val}</span>
+                      <span class="ta-count">${d.count.toLocaleString()}</span>
+                    </div>
+                  `)}
+                `}
+                ${suggestions.titles.length > 0 && html`
+                  <div class="ta-section">Matching Records</div>
+                  ${suggestions.titles.map((t) => html`
+                    <div
+                      class="ta-item"
+                      onClick=${() => {
+                        setSuggestions(null);
+                        setSearchDraft(t);
+                        setNavState((prev) => ({ ...prev, q: t, page: 0 }));
+                      }}
+                    >
+                      <span>${t}</span>
+                    </div>
+                  `)}
+                `}
+              </div>
+            `}
+          </div>
           <button type="submit" class="btn btn-primary">Search</button>
         </form>
 
@@ -509,9 +637,14 @@ function App() {
                 <span>
                   ${`${navState?.rollup ? "Rolled-Up Entities" : "Matching Records"} (${result.numFound.toLocaleString()})`}
                 </span>
-                <span style="font-size:12px; color:#64748b; font-weight:400;">
-                  Sort: ${navState.sort} · Click any row to inspect
-                </span>
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <span style="font-size:12px; color:#64748b; font-weight:400;">
+                    Sort: ${navState.sort}
+                  </span>
+                  <button class="btn" disabled=${exporting} onClick=${handleExportCsv} title="Download up to 50,000 filtered rows directly from Solr as CSV">
+                    ${exporting ? "Exporting..." : "Export CSV"}
+                  </button>
+                </div>
               </div>
               <div class="table-wrap">
                 <table>
@@ -530,10 +663,15 @@ function App() {
                       <tr key=${doc.id} class="row-clickable" onClick=${() => setSelectedDoc(doc)}>
                         ${(dashboard.records_table.columns || []).map((col) => {
                           const rawVal = Array.isArray(doc[col.field]) ? doc[col.field].join(", ") : doc[col.field];
+                          const hlVal = result.highlighting?.[doc.id]?.[col.field]?.[0];
                           const isNumeric = col.format === "currency" || col.format === "integer" || col.format === "number";
                           return html`
                             <td class=${isNumeric ? "td-num" : "td-text"} title=${rawVal ?? ""}>
-                              ${col.format ? formatValue(rawVal, col.format === "currency" ? "currency_full" : col.format) : (rawVal ?? "—")}
+                              ${hlVal
+                                ? renderHighlighted(hlVal)
+                                : col.format
+                                  ? formatValue(rawVal, col.format === "currency" ? "currency_full" : col.format)
+                                  : (rawVal ?? "—")}
                             </td>
                           `;
                         })}

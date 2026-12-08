@@ -59,6 +59,9 @@ Open **http://localhost:8080/** for the Analytics Explorer UI (and **http://loca
 
 # Show live Solr core stats (docs, size, segments, dashboards)
 .\build\dist\analytics-suite\engine\bin\flow.cmd stats demo_retail
+
+# Merge Lucene segments to shrink disk footprint after a bulk load
+.\build\dist\analytics-suite\engine\bin\flow.cmd optimize demo_retail --segments 4
 ```
 
 ### Supported `flow/flow.yaml` Capabilities
@@ -70,5 +73,5 @@ Open **http://localhost:8080/** for the Analytics Explorer UI (and **http://loca
 
 ### Declarative Dashboards (`dashboards/*.yaml|json`)
 - **Guided Navigation**: Multi-select OR/AND facets, depth-encoded hierarchies, numeric/date ranges, per-facet metric vs. count sorting, debounced facet value search, and "Show more" pagination
-- **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios), interactive click-to-filter Apache ECharts (`line`, `bar`), **2D Pivot/Cross-Tab heatmap matrices** (`pivots:`), dynamic SKU/entity **Rollups**, Record Detail Inspector modal, and **URL-synced bookmarkable navigation state** (Back/Forward friendly)
+- **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios), interactive click-to-filter Apache ECharts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`), **2D Pivot/Cross-Tab heatmap matrices** (`pivots:`), dynamic SKU/entity **Rollups**, Record Detail Inspector modal, **Typeahead** refinement/record autocomplete, `<mark>` search highlighting, **one-click native Solr CSV export**, declarative **`curation:`** rules (`synonyms`, `default_filters`, `boost_queries`, `pin_ids`), and **URL-synced bookmarkable navigation state** (Back/Forward friendly)
 - **Optional Read-Only Security**: See `engine/runtime/security.json.example` for restricting shared-network browser access to read-only `/query` while requiring admin auth for `/update`

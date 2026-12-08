@@ -1,6 +1,8 @@
 import { html, useEffect, useRef } from "../../vendor/htm-preact.mjs";
 import { formatValue } from "../metrics.js";
 
+const PALETTE = ["#2563eb", "#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
+
 export function ChartCard({ chart, onBucketClick }) {
   const containerRef = useRef(null);
   const instanceRef = useRef(null);
@@ -23,52 +25,112 @@ export function ChartCard({ chart, onBucketClick }) {
     if (!inst) return;
 
     const { def, buckets } = chart;
-    const labels = buckets.map((b) => b.label);
-    const hasSecondAxis = (def.metrics || []).some((m) => m.yAxisIndex === 1);
+    const primaryMetric = def.metrics?.[0] || { id: "count", format: "number", label: "Count" };
+    let option;
 
-    const series = (def.metrics || []).map((m, idx) => ({
-      name: m.label || m.id,
-      type: def.type === "line" ? "line" : "bar",
-      smooth: def.type === "line",
-      yAxisIndex: m.yAxisIndex || 0,
-      data: buckets.map((b) => b.metrics[m.id] ?? 0),
-      itemStyle: {
-        color: idx === 0 ? "#2563eb" : "#0ea5e9",
-        borderRadius: def.type === "bar" ? [4, 4, 0, 0] : 0,
-      },
-      areaStyle: def.type === "line" && idx === 0 ? { color: "rgba(37, 99, 235, 0.10)" } : undefined,
-    }));
-
-    const yAxis = [
-      {
-        type: "value",
-        axisLabel: {
-          fontSize: 11,
-          color: "#64748b",
-          formatter: (v) => formatValue(v, def.metrics?.[0]?.format || "number"),
+    if (def.type === "pie" || def.type === "donut") {
+      option = {
+        animationDuration: 220,
+        color: PALETTE,
+        tooltip: {
+          trigger: "item",
+          formatter: (p) => `${p.name}: <b>${formatValue(p.value, primaryMetric.format)}</b> (${p.percent}%)`,
         },
-        splitLine: { lineStyle: { color: "#f1f5f9" } },
-      },
-    ];
-    if (hasSecondAxis) {
-      const m1 = def.metrics.find((m) => m.yAxisIndex === 1);
-      yAxis.push({
-        type: "value",
-        axisLabel: {
-          fontSize: 11,
-          color: "#64748b",
-          formatter: (v) => formatValue(v, m1?.format || "number"),
-        },
-        splitLine: { show: false },
-      });
-    }
-
-    inst.setOption(
-      {
+        legend: { bottom: 0, textStyle: { fontSize: 11 } },
+        series: [
+          {
+            name: primaryMetric.label || primaryMetric.id,
+            type: "pie",
+            radius: def.type === "donut" ? ["44%", "72%"] : "70%",
+            center: ["50%", "44%"],
+            itemStyle: { borderRadius: 4, borderColor: "#fff", borderWidth: 2 },
+            label: { fontSize: 11, formatter: "{b}: {d}%" },
+            data: buckets.map((b) => ({
+              name: b.label,
+              value: b.metrics[primaryMetric.id] ?? 0,
+            })),
+          },
+        ],
+      };
+    } else if (def.type === "horizontal_bar") {
+      const reversed = [...buckets].reverse();
+      option = {
         animationDuration: 220,
         tooltip: {
           trigger: "axis",
-          valueFormatter: (val) => formatValue(val, def.metrics?.[0]?.format || "number"),
+          axisPointer: { type: "shadow" },
+          valueFormatter: (val) => formatValue(val, primaryMetric.format),
+        },
+        grid: { left: 110, right: 24, top: 14, bottom: 28 },
+        xAxis: {
+          type: "value",
+          axisLabel: {
+            fontSize: 11,
+            color: "#64748b",
+            formatter: (v) => formatValue(v, primaryMetric.format),
+          },
+          splitLine: { lineStyle: { color: "#f1f5f9" } },
+        },
+        yAxis: {
+          type: "category",
+          data: reversed.map((b) => b.label),
+          axisLabel: { fontSize: 11, color: "#334155" },
+        },
+        series: [
+          {
+            name: primaryMetric.label || primaryMetric.id,
+            type: "bar",
+            data: reversed.map((b) => b.metrics[primaryMetric.id] ?? 0),
+            itemStyle: { color: "#2563eb", borderRadius: [0, 4, 4, 0] },
+          },
+        ],
+      };
+    } else {
+      const labels = buckets.map((b) => b.label);
+      const hasSecondAxis = (def.metrics || []).some((m) => m.yAxisIndex === 1);
+
+      const series = (def.metrics || []).map((m, idx) => ({
+        name: m.label || m.id,
+        type: def.type === "line" ? "line" : "bar",
+        smooth: def.type === "line",
+        yAxisIndex: m.yAxisIndex || 0,
+        data: buckets.map((b) => b.metrics[m.id] ?? 0),
+        itemStyle: {
+          color: PALETTE[idx % PALETTE.length],
+          borderRadius: def.type === "bar" ? [4, 4, 0, 0] : 0,
+        },
+        areaStyle: def.type === "line" && idx === 0 ? { color: "rgba(37, 99, 235, 0.10)" } : undefined,
+      }));
+
+      const yAxis = [
+        {
+          type: "value",
+          axisLabel: {
+            fontSize: 11,
+            color: "#64748b",
+            formatter: (v) => formatValue(v, primaryMetric.format),
+          },
+          splitLine: { lineStyle: { color: "#f1f5f9" } },
+        },
+      ];
+      if (hasSecondAxis) {
+        const m1 = def.metrics.find((m) => m.yAxisIndex === 1);
+        yAxis.push({
+          type: "value",
+          axisLabel: {
+            fontSize: 11,
+            color: "#64748b",
+            formatter: (v) => formatValue(v, m1?.format || "number"),
+          },
+          splitLine: { show: false },
+        });
+      }
+
+      option = {
+        animationDuration: 220,
+        tooltip: {
+          trigger: "axis",
+          valueFormatter: (val) => formatValue(val, primaryMetric.format),
         },
         legend: series.length > 1 ? { bottom: 0, textStyle: { fontSize: 11 } } : undefined,
         grid: { left: 64, right: hasSecondAxis ? 64 : 18, top: 18, bottom: series.length > 1 ? 42 : 34 },
@@ -79,13 +141,14 @@ export function ChartCard({ chart, onBucketClick }) {
         },
         yAxis,
         series,
-      },
-      true
-    );
+      };
+    }
 
+    inst.setOption(option, true);
     inst.off("click");
     inst.on("click", (params) => {
-      const bucket = buckets[params.dataIndex];
+      const idx = def.type === "horizontal_bar" ? buckets.length - 1 - params.dataIndex : params.dataIndex;
+      const bucket = buckets[idx];
       if (bucket && onBucketClick) onBucketClick(def, bucket);
     });
   }, [chart, onBucketClick]);
