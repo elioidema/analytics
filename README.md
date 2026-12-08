@@ -1,77 +1,172 @@
-# Open-Source Faceted Analytics Engine (Pure JVM + Apache Solr)
+# Analytics Engine
 
-A fast, lightweight, easily movable faceted search & analytics engine built with:
-- **Apache Solr 9.11.0 (Slim)** on its bundled **Eclipse Jetty** webserver (single JVM, single port `8080`)
-- **Zero-Build Offline ESM SPA** (`Preact + HTM`, `Apache ECharts`, `js-yaml`) served directly from Jetty at `/` — no Node.js, no custom backend server, no CORS
-- **Kotlin 21 + Gradle CLI (`analytics-flow.jar`)** for high-speed streaming CSV ingestion (`FastCSV`) and benchmarking
+A fast, lightweight, **copy-and-move** faceted search & analytics engine powered by **Apache Solr** and a **zero-build web UI**.
 
-**Host requirement for the assembled bundle:** **JDK 21 only** (runs unchanged on Windows, Linux, and macOS).
+Drop CSV files into a project folder, define a dashboard in YAML, and explore millions of rows with instant multi-select filtering, `SUM`/`AVG`/`P95`/`HLL` aggregations, interactive charts, and 2D cross-tab heatmaps — **using only JDK 21**.
 
-## Portable Folder Layout
+![Analytics Explorer — Retail Sales Overview on 5M rows](docs/images/sales-explorer.png)
 
-```text
-analytics-suite/
-├── engine/                 # Software & all dependencies (movable independently)
-│   ├── bin/                # start/stop/flow scripts (.ps1 and .sh)
-│   ├── solr/               # Vendored Apache Solr 9.11.0 slim + Jetty contexts
-│   ├── runtime/            # solr.xml (coreRootDirectory -> ../projects) & analytics_default configset
-│   ├── app/                # analytics-flow.jar
-│   ├── ui/                 # Zero-build offline ESM SPA
-│   └── config.yaml         # Default port (8080), heap (3g), relative projects_dir (../projects)
-└── projects/               # Single folder holding ALL user projects
-    └── demo_retail/
-        ├── data/           # Ingested Solr core (core.properties + index/)
-        ├── flow/           # Ingestion scripts & flow.yaml (+ optional CSV sources)
-        └── dashboards/     # Hot-reloaded JSON/YAML front-end definitions
+## Why It's Simple
+
+- **JDK 21 only** — no Docker, no Python, no Node.js (not even for UI development).
+- **Copy-paste portable** — two folders (`engine/` + `projects/`) with strictly relative paths; move between Windows, Linux, and macOS untouched.
+- **Single lightweight server** — Apache Solr 9.11 and the offline web UI share one Jetty process on port `8080`.
+- **YAML-driven** — configure CSV ingestion in `flow.yaml` and dashboards in `dashboards/*.yaml` with instant browser hot-reload.
+
+---
+
+## Quick Start (2 Minutes)
+
+> **Prerequisite:** [JDK 21](https://adoptium.net/) (plus Gradle 8.x if building from source; not needed when using `analytics-suite.zip`).
+
+### 1. Build the portable bundle
+```powershell
+gradle distBundle
+# Optional: create a ready-to-share zip (~72 MB)
+gradle distZip
 ```
 
-## Build & Run
-
+### 2. Start the server
 ```powershell
-# 1. Build the portable bundle (and optional zip archive)
-gradle distBundle
-# Optional: gradle distZip
-
-# 2. Start unified Jetty (Solr + Explorer UI on http://localhost:8080/)
+# Windows
 .\build\dist\analytics-suite\engine\bin\start.cmd
 
-# 3. Generate a 5M-row synthetic retail CSV and ingest it
-.\build\dist\analytics-suite\engine\bin\flow.cmd generate demo_retail --rows 5000000
+# Linux / macOS
+./build/dist/analytics-suite/engine/bin/start.sh
+```
+
+### 3. Generate demo data & open the UI
+```powershell
+# Fast 100k-row demo (~5 seconds) — or use --rows 5000000 for the full 5M benchmark
+.\build\dist\analytics-suite\engine\bin\flow.cmd generate demo_retail --rows 100000
 .\build\dist\analytics-suite\engine\bin\flow.cmd run demo_retail
+```
 
-# 4. Run the faceted analytics benchmark
-.\build\dist\analytics-suite\engine\bin\flow.cmd bench demo_retail
+Open **http://localhost:8080/** in your browser!
+*(Solr Admin UI is also available on the same port at **http://localhost:8080/solr/**.)*
 
-# 5. Stop the engine
+To stop the server later:
+```powershell
 .\build\dist\analytics-suite\engine\bin\stop.cmd
 ```
 
-Open **http://localhost:8080/** for the Analytics Explorer UI (and **http://localhost:8080/solr/** for the Solr Admin UI).
+---
 
-## Creating & Managing User Projects
+## Bring Your Own CSV (4 Steps)
 
+Every dataset is a self-contained folder under `projects/<name>/` with three subfolders: **`data/`**, **`flow/`**, and **`dashboards/`**.
+
+### 1. Create a project
 ```powershell
-# Initialize a new swap-ready project (data/slot_a, flow/, dashboards/)
-.\build\dist\analytics-suite\engine\bin\flow.cmd init my_project
-
-# Validate flow.yaml, CSV headers, transform script, and dashboard specs
-.\build\dist\analytics-suite\engine\bin\flow.cmd validate my_project
-
-# Show live Solr core stats (docs, size, segments, dashboards)
-.\build\dist\analytics-suite\engine\bin\flow.cmd stats demo_retail
-
-# Merge Lucene segments to shrink disk footprint after a bulk load
-.\build\dist\analytics-suite\engine\bin\flow.cmd optimize demo_retail --segments 4
+.\build\dist\analytics-suite\engine\bin\flow.cmd init my_sales
 ```
 
-### Supported `flow/flow.yaml` Capabilities
-- **Modes**: `swap` (zero-downtime `slot_a` ↔ `slot_b` atomic Solr CoreAdmin `SWAP`), `replace`, or `upsert`
-- **Multi-file CSV Globs & Headerless CSV**: e.g. `file: "sources/*.csv"`, `has_header: false` (`${0}`, `${1}`)
-- **Pre-Compiled Mapping Expressions**: `${col}`, `double()`, `long()`, `bool()`, `isoDate()`, `hierarchy()`, `split()`, `lower()`, `upper()`, `trim()`, `coalesce()`, `concat()`, `replace()`, `round()`, `abs()`, and precedence-aware arithmetic (`+`, `-`, `*`, `/`)
-- **Row Filtering & Resilience**: `filter: "long(qty) > 0 && double(price) >= 10"`, `skip_bad_rows: true`, `optimize_segments: 4`
-- **Custom Transform Hook**: Optional `transform_script: "MyTransform.java"` implementing `com.analytics.flow.RowTransform` (compiled in-memory via host JDK 21 `javac`, zero extra dependencies, native JIT speed)
+### 2. Drop your CSV into `projects/my_sales/flow/sources/` and edit `flow/flow.yaml`
+```yaml
+mode: swap                    # zero-downtime reload ("swap", "replace", or "upsert")
+csv:
+  file: "sources/*.csv"
+mapping:
+  id: "${order_id}"
+  dim_brand: "${brand}"
+  hier_category: "hierarchy(category, subcategory)"
+  txt_title: "${product_name}"
+  num_revenue: "double(price) * long(qty)"
+  dt_order_date: "isoDate(order_date, 'yyyy-MM-dd')"
+```
 
-### Declarative Dashboards (`dashboards/*.yaml|json`)
-- **Guided Navigation**: Multi-select OR/AND facets, depth-encoded hierarchies, numeric/date ranges, per-facet metric vs. count sorting, debounced facet value search, and "Show more" pagination
-- **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios), interactive click-to-filter Apache ECharts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`), **2D Pivot/Cross-Tab heatmap matrices** (`pivots:`), dynamic SKU/entity **Rollups**, Record Detail Inspector modal, **Typeahead** refinement/record autocomplete, `<mark>` search highlighting, **one-click native Solr CSV export**, declarative **`curation:`** rules (`synonyms`, `default_filters`, `boost_queries`, `pin_ids`), and **URL-synced bookmarkable navigation state** (Back/Forward friendly)
-- **Optional Read-Only Security**: See `engine/runtime/security.json.example` for restricting shared-network browser access to read-only `/query` while requiring admin auth for `/update`
+### 3. Edit `projects/my_sales/dashboards/overview.yaml`
+```yaml
+id: overview
+title: My Sales Explorer
+kpis:
+  - { id: orders,  label: "Orders",  expr: "count()",          format: integer }
+  - { id: revenue, label: "Revenue", expr: "sum(num_revenue)", format: currency }
+  - { id: avg_rev, label: "Avg",     expr: "avg(num_revenue)", format: currency }
+facets:
+  - { field: hier_category, label: "Category", type: hierarchy, metric: "sum(num_revenue)", sort_by: metric_desc }
+  - { field: dim_brand,     label: "Brand",    type: terms, multi_select: OR, searchable: true, metric: "sum(num_revenue)", sort_by: metric_desc }
+records_table:
+  page_size: 25
+  columns:
+    - { field: txt_title,   label: "Product" }
+    - { field: dim_brand,   label: "Brand" }
+    - { field: num_revenue, label: "Revenue", format: currency }
+```
+
+### 4. Validate & ingest
+```powershell
+.\build\dist\analytics-suite\engine\bin\flow.cmd validate my_sales
+.\build\dist\analytics-suite\engine\bin\flow.cmd run my_sales
+```
+Refresh **http://localhost:8080/** and pick `my_sales` from the top-left project dropdown.
+
+### Field Naming Convention
+No manual schema edits required — prefix fields in `flow.yaml` and Solr automatically applies off-heap `docValues` indexing:
+
+| Prefix | Type | Use For |
+| :--- | :--- | :--- |
+| `id` | `string` | Unique record ID *(required)* |
+| `dim_*` | `string` (multi) | Facet dimensions (`dim_brand`, `dim_region`) |
+| `hier_*` | `string` (multi) | Drill-down hierarchies via `hierarchy(a, b, c)` |
+| `num_*` / `int_*` | `double` / `long` | Measures (`sum`, `avg`, `min`, `max`, `percentile`, ranges) |
+| `dt_*` | `date` | Timestamps for date-range line charts |
+| `txt_*` | `text` | Full-text search & `<mark>` highlighting |
+| `rollup_id` | `string` | Dynamic entity grouping (e.g., collapse orders by SKU) |
+
+---
+
+## Multi-Dashboard Rollups, Charts & 2D Heatmaps
+
+Add as many `.yaml` or `.json` files to `dashboards/` as you like — they hot-reload automatically.
+
+![Brand Deep Dive — SKU Rollup, Donut Chart, Horizontal Bar, and 2D Heatmap Matrix](docs/images/brand-deep-dive.png)
+
+**Built-in Explorer Capabilities:**
+- **Guided Navigation**: Multi-select OR/AND facets, collapsible hierarchies, range bands, inline metric bars, `By $`/`By #` sorting, facet search, and `"Show more"`.
+- **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios), click-to-filter charts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`), and **2D Pivot Cross-Tab heatmaps** with metric switchers.
+- **Search & Export**: Autocomplete typeahead, YAML synonym curation (`curation.synonyms`), `<mark>` search highlighting, Record Inspector modal, URL-synced bookmarkable views, and **one-click CSV export**.
+
+---
+
+## Architecture & Portability
+
+![Portable Two-Folder Architecture](docs/images/architecture.svg)
+
+Move the whole `analytics-suite/` directory — or copy a single `projects/<name>/` folder to a colleague's machine — and it starts with zero reconfiguration. Change ports, JVM heap, or the `projects/` path anytime in `engine/config.yaml`.
+
+---
+
+## CLI & Configuration Reference
+
+<details>
+<summary><strong>CLI Commands (<code>engine/bin/flow.cmd</code> or <code>flow.sh</code>)</strong></summary>
+
+| Command | Description |
+| :--- | :--- |
+| `flow init <project>` | Scaffold a swap-ready project (`data/slot_a`, `flow/`, `dashboards/`) |
+| `flow validate <project>` | Check `flow.yaml`, CSV headers, expressions, transforms, and dashboards |
+| `flow run <project>` | Stream-ingest CSV(s) into Solr (`swap`, `replace`, or `upsert`) |
+| `flow stats <project>` | Show live doc count, index size on disk, segments, and dashboards |
+| `flow optimize <project> [--segments 4]` | Merge Lucene segments to reduce disk footprint after bulk loads |
+| `flow generate <project> [--rows N]` | Generate synthetic retail CSV for testing/benchmarking |
+| `flow bench <project> [--iterations 25]` | Run faceted analytics latency benchmark (cold, p50, p95, QTime) |
+
+</details>
+
+<details>
+<summary><strong>Advanced <code>flow.yaml</code> Options</strong></summary>
+
+- **Zero-downtime updates**: `mode: swap` builds the new index in an inactive slot (`data/slot_a` ↔ `data/slot_b`) and atomically flips it via Solr CoreAdmin `SWAP`.
+- **Expressions**: `${col}`, `double()`, `long()`, `bool()`, `isoDate()`, `hierarchy()`, `split()`, `lower()`, `upper()`, `trim()`, `coalesce()`, `concat()`, `replace()`, `round()`, `abs()`, arithmetic (`+ - * /`), and headerless column indices (`${0}`).
+- **Filtering & resilience**: `filter: "long(qty) > 0 && double(price) >= 10"`, `skip_bad_rows: true`, `optimize_segments: 4`.
+- **Custom JVM transform hook**: Set `csv.transform_script: "MyTransform.java"` implementing `com.analytics.flow.RowTransform` — compiled in-memory by the host JDK 21 `javac` with zero extra JARs and native JIT speed.
+
+</details>
+
+<details>
+<summary><strong>Optional Read-Only Security (Shared Networks)</strong></summary>
+
+For shared-network deployments, copy `engine/runtime/security.json.example` to `engine/runtime/security.json` and replace the admin credential hash to allow anonymous read-only `/query` access while requiring authentication for `/update` and admin endpoints.
+
+</details>
