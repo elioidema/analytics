@@ -1,0 +1,44 @@
+<?xml version="1.0"?>
+<!DOCTYPE Configure PUBLIC "-//Jetty//Configure//EN" "http://www.eclipse.org/jetty/configure_10_0.dtd">
+<Configure class="org.eclipse.jetty.server.handler.ContextHandler">
+  <Set name="contextPath">/projects</Set>
+  <Set name="handler">
+    <New class="org.eclipse.jetty.rewrite.handler.RewriteHandler">
+      <Set name="rewriteRequestURI">true</Set>
+      <Set name="rewritePathInfo">false</Set>
+      <!-- Rule 1: Allow read-only access to /projects/<project>/dashboards/... -->
+      <Call name="addRule">
+        <Arg>
+          <New class="org.eclipse.jetty.rewrite.handler.RewriteRegexRule">
+            <Set name="regex">^(/projects)?/[^/]+/dashboards(/.*)?$</Set>
+            <Set name="replacement">$0</Set>
+            <Set name="terminating">true</Set>
+          </New>
+        </Arg>
+      </Call>
+      <!-- Rule 2: Block everything else (data/, flow/, etc.) -->
+      <Call name="addRule">
+        <Arg>
+          <New class="org.eclipse.jetty.rewrite.handler.ResponsePatternRule">
+            <Set name="pattern">/*</Set>
+            <Set name="code">403</Set>
+          </New>
+        </Arg>
+      </Call>
+      <Set name="handler">
+        <New class="org.eclipse.jetty.server.handler.ResourceHandler">
+          <Set name="directoriesListed">true</Set>
+          <Set name="baseResource">
+            <Call class="org.eclipse.jetty.util.resource.Resource" name="newResource">
+              <Arg>
+                <New class="java.io.File">
+                  <Arg><SystemProperty name="analytics.projects.dir"/></Arg>
+                </New>
+              </Arg>
+            </Call>
+          </Set>
+        </New>
+      </Set>
+    </New>
+  </Set>
+</Configure>

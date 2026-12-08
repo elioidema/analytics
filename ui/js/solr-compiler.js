@@ -1,0 +1,237 @@
+import { parseDerivedExpr, evalDerived } from "./metrics.js";
+
+function escapeSolrValue(v) {
+  return String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+export function createInitialState(dashboard) {
+  return {
+    q: "",
+    filters: {},          // { fieldName: string[] }
+    hierFilter: {},       // { fieldName: "1/Electronics/Audio" }
+    rangeFilters: {},     // { fieldName: { start, end, label } }
+    facetSearch: {},      // { fieldName: "son" }
+    rollup: Boolean(dashboard?.default_rollup?.enabled),
+    sort: dashboard?.records_table?.default_sort || "score desc",
+    page: 0,
+  };
+}
+
+export function compileSolrQuery(dashboard, state) {
+  const fq = [];
+  const facet = {};
+  const derivedMap = {};
+
+  // 1. Filters -> tagged Solr filter queries
+  for (const [field, values] of Object.entries(state.filters || {})) {
+    if (!values || values.length === 0) continue;
+    const fDef = (dashboard.facets || []).find((f) => f.field === field);
+    const joinOp = fDef?.multi_select === "AND" ? " AND " : " OR ";
+    const expr = values.map((v) => `"${escapeSolrValue(v)}"`).join(joinOp);
+    fq.push(`{!tag=${field}}${field}:(${expr})`);
+  }
+
+  for (const [field, pathVal] of Object.entries(state.hierFilter || {})) {
+    if (!pathVal) continue;
+    fq.push(`{!tag=${field}}${field}:"${escapeSolrValue(pathVal)}"`);
+  }
+
+  for (const [field, range] of Object.entries(state.rangeFilters || {})) {
+    if (!range) continue;
+    fq.push(`{!tag=${field}}${field}:[${range.start} TO ${range.end}}`);
+  }
+
+  if (state.rollup && dashboard.default_rollup?.field) {
+    const rField = dashboard.default_rollup.field;
+    const rSort = dashboard.default_rollup.sort ? ` sort='${dashboard.default_rollup.sort}'` : "";
+    fq.push(`{!collapse field=${rField}${rSort}}`);
+  }
+
+  // 2. Global KPIs
+  for (const kpi of dashboard.kpis || []) {
+    if (kpi.expr && kpi.expr !== "count()") {
+      facet[`kpi_${kpi.id}`] = kpi.expr;
+    } else if (kpi.derived) {
+      const parsed = parseDerivedExpr(kpi.derived);
+      if (parsed) {
+        derivedMap[kpi.id] = parsed;
+        facet[`kpi_${kpi.id}__l`] = parsed.left;
+        facet[`kpi_${kpi.id}__r`] = parsed.right;
+      }
+    }
+  }
+
+  // 3. Guided Navigation Sidebar Facets
+  for (const f of dashboard.facets || []) {
+    const key = `f_${f.field}`;
+    const subFacet = f.metric ? { m: f.metric } : undefined;
+    const excludeTag = f.multi_select === "OR" || f.type === "range" ? f.field : null;
+
+    if (f.type === "hierarchy") {
+      const activePath = state.hierFilter?.[f.field];
+      let prefix = "0/";
+      if (activePath) {
+        const slashIdx = activePath.indexOf("/");
+        const depth = parseInt(activePath.slice(0, slashIdx), 10);
+        const rawPath = activePath.slice(slashIdx + 1);
+        prefix = `${depth + 1}/${rawPath}/`;
+      }
+      const obj = {
+        type: "terms",
+        field: f.field,
+        prefix,
+        limit: f.limit || 20,
+        mincount: 1,
+        sort: f.metric && f.sort_by === "metric_desc" ? "m desc" : "count desc",
+      };
+      if (subFacet) obj.facet = subFacet;
+      facet[key] = obj;
+    } else if (f.type === "range") {
+      const obj = {
+        type: "range",
+        field: f.field,
+        start: f.start ?? 0,
+        end: f.end ?? 2500,
+        gap: f.gap ?? 500,
+        mincount: 1,
+      };
+      if (excludeTag) obj.domain = { excludeTags: excludeTag };
+      if (subFacet) obj.facet = subFacet;
+      facet[key] = obj;
+    } else {
+      const obj = {
+        type: "terms",
+        field: f.field,
+        limit: f.limit || 15,
+        mincount: 1,
+        sort: f.metric && f.sort_by === "metric_desc" ? "m desc" : "count desc",
+      };
+      if (excludeTag) obj.domain = { excludeTags: excludeTag };
+      const searchStr = state.facetSearch?.[f.field]?.trim();
+      if (searchStr) {
+        obj.contains = searchStr;
+        obj.containsIgnoreCase = true;
+      }
+      if (subFacet) obj.facet = subFacet;
+      facet[key] = obj;
+    }
+  }
+
+  // 4. Dashboard Charts
+  for (const ch of dashboard.charts || []) {
+    const key = `c_${ch.id}`;
+    const subFacet = {};
+    for (const m of ch.metrics || []) {
+      if (m.expr && m.expr !== "count()") subFacet[m.id] = m.expr;
+    }
+    const cf = ch.facet || {};
+    if (cf.type === "date_range" || cf.type === "range") {
+      facet[key] = {
+        type: "range",
+        field: cf.field,
+        start: cf.start,
+        end: cf.end,
+        gap: cf.gap,
+        mincount: 1,
+        facet: subFacet,
+      };
+    } else {
+      const obj = {
+        type: "terms",
+        field: cf.field,
+        limit: cf.limit || 10,
+        mincount: 1,
+        sort: cf.sort_by || "count desc",
+        facet: subFacet,
+      };
+      if (state.filters?.[cf.field]?.length) {
+        obj.domain = { excludeTags: cf.field };
+      }
+      facet[key] = obj;
+    }
+  }
+
+  const pageSize = dashboard.records_table?.page_size || 25;
+  const searchQuery = state.q && state.q.trim().length > 0 ? state.q.trim() : "*:*";
+  const params = { fq };
+  if (searchQuery !== "*:*") {
+    params.defType = "edismax";
+    params.qf = (dashboard.default_search?.fields || ["_text_"]).join(" ");
+  }
+
+  const solrPayload = {
+    query: searchQuery,
+    offset: (state.page || 0) * pageSize,
+    limit: pageSize,
+    sort: state.sort || dashboard.records_table?.default_sort || "score desc",
+    params,
+    facet,
+  };
+
+  return { solrPayload, derivedMap };
+}
+
+export function parseSolrResponse(dashboard, raw, derivedMap) {
+  const numFound = raw?.response?.numFound ?? 0;
+  const docs = raw?.response?.docs ?? [];
+  const qTime = raw?.responseHeader?.QTime ?? 0;
+  const facetsRaw = raw?.facets || {};
+
+  // Parse KPIs
+  const kpis = (dashboard.kpis || []).map((kpi) => {
+    let value;
+    if (kpi.expr === "count()") {
+      value = numFound;
+    } else if (kpi.expr) {
+      value = facetsRaw[`kpi_${kpi.id}`] ?? 0;
+    } else if (kpi.derived && derivedMap[kpi.id]) {
+      value = evalDerived(
+        derivedMap[kpi.id],
+        facetsRaw[`kpi_${kpi.id}__l`],
+        facetsRaw[`kpi_${kpi.id}__r`]
+      );
+    }
+    return { ...kpi, value };
+  });
+
+  // Parse Sidebar Facets
+  const facets = (dashboard.facets || []).map((f) => {
+    const rawF = facetsRaw[`f_${f.field}`] || {};
+    const buckets = (rawF.buckets || []).map((b) => {
+      let label = String(b.val);
+      if (f.type === "hierarchy") {
+        // "2/Electronics/Audio/Headphones" -> "Headphones"
+        const parts = label.split("/");
+        label = parts[parts.length - 1];
+      } else if (f.type === "range") {
+        const start = Number(b.val);
+        const end = start + Number(f.gap ?? 500);
+        label = `$${start} – $${end}`;
+      }
+      return {
+        val: b.val,
+        label,
+        count: b.count,
+        metricVal: b.m ?? null,
+      };
+    });
+    const maxMetric = buckets.reduce((acc, b) => Math.max(acc, Number(b.metricVal ?? b.count ?? 0)), 0);
+    return { def: f, buckets, maxMetric };
+  });
+
+  // Parse Charts
+  const charts = (dashboard.charts || []).map((ch) => {
+    const rawC = facetsRaw[`c_${ch.id}`] || {};
+    const buckets = (rawC.buckets || []).map((b) => {
+      const label = ch.facet?.type === "date_range" ? String(b.val).slice(0, 7) : String(b.val);
+      const metrics = {};
+      for (const m of ch.metrics || []) {
+        metrics[m.id] = m.expr === "count()" ? b.count : (b[m.id] ?? 0);
+      }
+      return { val: b.val, label, count: b.count, metrics };
+    });
+    return { def: ch, buckets };
+  });
+
+  return { numFound, qTime, docs, kpis, facets, charts };
+}

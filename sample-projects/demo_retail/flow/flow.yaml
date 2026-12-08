@@ -1,0 +1,22 @@
+mode: replace
+batch_size: 5000
+threads: 6
+csv:
+  file: "sources/sales.csv"
+  delimiter: ","
+  has_header: true
+  charset: "UTF-8"
+mapping:
+  id: "${order_id}"
+  rollup_id: "${product_id}"
+  dim_brand: "${brand}"
+  dim_region: "${region}"
+  dim_channel: "${channel}"
+  dim_customer_id: "${customer_id}"
+  hier_category: "hierarchy(category, subcategory, segment)"
+  txt_title: "${product_name}"
+  num_price: "double(unit_price)"
+  int_qty: "long(quantity)"
+  num_revenue: "double(unit_price) * long(quantity)"
+  num_profit: "double(profit)"
+  dt_order_date: "isoDate(order_date, 'yyyy-MM-dd')"

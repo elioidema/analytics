@@ -1,0 +1,90 @@
+id: sales_explorer
+title: Retail Sales Explorer
+description: Endeca-style guided navigation & real-time faceted analytics over retail orders
+default_search:
+  fields: ["txt_title^3", "_text_"]
+  placeholder: "Search products, brands, or keywords (e.g. noise cancelling)..."
+default_rollup:
+  enabled: false
+  field: rollup_id
+  sort: "num_revenue desc"
+  label: "Roll up by Product (SKU)"
+
+kpis:
+  - { id: total_records, label: "Orders",        expr: "count()",                   format: integer }
+  - { id: total_revenue, label: "Total Revenue", expr: "sum(num_revenue)",          format: currency }
+  - { id: avg_price,     label: "Avg Price",     expr: "avg(num_price)",            format: currency }
+  - { id: p95_price,     label: "P95 Price",     expr: "percentile(num_price, 95)", format: currency }
+  - { id: unique_buyers, label: "Unique Buyers", expr: "hll(dim_customer_id)",      format: integer }
+  - { id: margin_pct,    label: "Gross Margin",  derived: "sum(num_profit) / sum(num_revenue)", format: percent }
+
+facets:
+  - field: hier_category
+    label: Category
+    type: hierarchy
+    multi_select: AND
+    limit: 20
+    metric: "sum(num_revenue)"
+    metric_label: "Rev"
+    sort_by: metric_desc
+  - field: dim_brand
+    label: Brand
+    type: terms
+    multi_select: OR
+    limit: 12
+    searchable: true
+    metric: "sum(num_revenue)"
+    metric_label: "Rev"
+    sort_by: metric_desc
+  - field: dim_region
+    label: Region
+    type: terms
+    multi_select: OR
+    limit: 10
+    metric: "sum(num_revenue)"
+    metric_label: "Rev"
+    sort_by: metric_desc
+  - field: dim_channel
+    label: Channel
+    type: terms
+    multi_select: OR
+    limit: 10
+    metric: "sum(num_revenue)"
+    metric_label: "Rev"
+    sort_by: metric_desc
+  - field: num_price
+    label: Price Band
+    type: range
+    start: 0
+    end: 2500
+    gap: 500
+    metric: "sum(num_revenue)"
+    metric_label: "Rev"
+
+charts:
+  - id: monthly_rev
+    title: Monthly Revenue & Avg Price
+    type: line
+    facet: { field: dt_order_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    metrics:
+      - { id: revenue,   expr: "sum(num_revenue)", label: "Revenue", format: currency }
+      - { id: avg_price, expr: "avg(num_price)",   label: "Avg Price", format: currency, yAxisIndex: 1 }
+  - id: top_brands
+    title: Top 10 Brands by Revenue
+    type: bar
+    facet: { field: dim_brand, type: terms, limit: 10, sort_by: "revenue desc" }
+    metrics:
+      - { id: revenue, expr: "sum(num_revenue)", label: "Revenue", format: currency }
+
+records_table:
+  page_size: 25
+  default_sort: "num_revenue desc"
+  columns:
+    - { field: txt_title,     label: "Product" }
+    - { field: dim_brand,     label: "Brand" }
+    - { field: dim_region,    label: "Region" }
+    - { field: dim_channel,   label: "Channel" }
+    - { field: num_price,     label: "Price",   format: currency }
+    - { field: int_qty,       label: "Qty",     format: integer }
+    - { field: num_revenue,   label: "Revenue", format: currency }
+    - { field: dt_order_date, label: "Date",    format: date }

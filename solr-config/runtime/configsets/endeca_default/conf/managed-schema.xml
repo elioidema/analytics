@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<schema name="endeca_default" version="1.7">
+  <uniqueKey>id</uniqueKey>
+
+  <!-- Core required & rollup fields -->
+  <field name="id" type="string" indexed="true" stored="true" required="true" multiValued="false" docValues="true"/>
+  <field name="_version_" type="plong" indexed="false" stored="false" docValues="true"/>
+  <field name="_root_" type="string" indexed="true" stored="false" docValues="false"/>
+  <field name="rollup_id" type="string" indexed="true" stored="true" multiValued="false" docValues="true" uninvertible="false"/>
+  <field name="_text_" type="text_general" indexed="true" stored="false" multiValued="true"/>
+
+  <!-- Endeca-style dynamic fields: all facet/measure fields use off-heap docValues -->
+  <dynamicField name="dim_*"  type="string"       indexed="true" stored="true" docValues="true" multiValued="true"  uninvertible="false"/>
+  <dynamicField name="hier_*" type="string"       indexed="true" stored="true" docValues="true" multiValued="true"  uninvertible="false"/>
+  <dynamicField name="num_*"  type="pdouble"      indexed="true" stored="true" docValues="true" multiValued="false" uninvertible="false"/>
+  <dynamicField name="int_*"  type="plong"        indexed="true" stored="true" docValues="true" multiValued="false" uninvertible="false"/>
+  <dynamicField name="dt_*"   type="pdate"        indexed="true" stored="true" docValues="true" multiValued="false" uninvertible="false"/>
+  <dynamicField name="bool_*" type="boolean"      indexed="true" stored="true" docValues="true" multiValued="false" uninvertible="false"/>
+  <dynamicField name="txt_*"  type="text_general" indexed="true" stored="true" docValues="false" multiValued="false"/>
+
+  <!-- Populate catch-all full-text field from text and dimension attributes -->
+  <copyField source="txt_*" dest="_text_"/>
+  <copyField source="dim_*" dest="_text_"/>
+
+  <!-- Field Types -->
+  <fieldType name="string"  class="solr.StrField" sortMissingLast="true" docValues="true"/>
+  <fieldType name="boolean" class="solr.BoolField" sortMissingLast="true" docValues="true"/>
+  <fieldType name="pint"    class="solr.IntPointField" docValues="true"/>
+  <fieldType name="plong"   class="solr.LongPointField" docValues="true"/>
+  <fieldType name="pfloat"  class="solr.FloatPointField" docValues="true"/>
+  <fieldType name="pdouble" class="solr.DoublePointField" docValues="true"/>
+  <fieldType name="pdate"   class="solr.DatePointField" docValues="true"/>
+
+  <fieldType name="text_general" class="solr.TextField" positionIncrementGap="100" multiValued="false">
+    <analyzer type="index">
+      <tokenizer name="standard"/>
+      <filter name="lowercase"/>
+    </analyzer>
+    <analyzer type="query">
+      <tokenizer name="standard"/>
+      <filter name="lowercase"/>
+    </analyzer>
+  </fieldType>
+</schema>

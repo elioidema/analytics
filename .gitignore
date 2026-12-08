@@ -1,0 +1,9 @@
+.cache/
+.gradle/
+build/
+**/build/
+.idea/
+*.iml
+*.log
+sample-projects/*/data/index/
+sample-projects/*/flow/sources/*.csv
