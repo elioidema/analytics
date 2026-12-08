@@ -56,11 +56,22 @@ fun main(args: Array<String>) {
                 ?: projectsDir.resolve(project).resolve("flow/sources/sales.csv")
             SyntheticDataGenerator.generate(outFile, rows)
         }
+        "validate" -> {
+            val project = positional.firstOrNull() ?: fail("Usage: flow validate <project-name>")
+            val report = ProjectValidator.validate(project, projectsDir.resolve(project))
+            if (!report.isValid) exitProcess(1)
+        }
+        "stats" -> {
+            val project = positional.firstOrNull() ?: fail("Usage: flow stats <project-name>")
+            val solr = SolrHttpClient(solrUrl)
+            if (!solr.isAlive()) fail("Cannot reach Solr at $solrUrl. Start the engine first.")
+            ProjectValidator.printStats(project, projectsDir.resolve(project), solr)
+        }
         "run" -> {
             val project = positional.firstOrNull() ?: fail("Usage: flow run <project-name>")
             val solr = SolrHttpClient(solrUrl)
             if (!solr.isAlive()) {
-                fail("Cannot reach Solr at $solrUrl. Start the engine first via engine/bin/start.ps1 (or start.sh).")
+                fail("Cannot reach Solr at $solrUrl. Start the engine first via engine/bin/start.cmd (or start.sh).")
             }
             CsvIngestor(solr).run(project, projectsDir.resolve(project))
         }
@@ -69,7 +80,7 @@ fun main(args: Array<String>) {
             val iterations = options["iterations"]?.toIntOrNull() ?: 25
             val solr = SolrHttpClient(solrUrl)
             if (!solr.isAlive()) {
-                fail("Cannot reach Solr at $solrUrl. Start the engine first via engine/bin/start.ps1 (or start.sh).")
+                fail("Cannot reach Solr at $solrUrl. Start the engine first via engine/bin/start.cmd (or start.sh).")
             }
             BenchmarkRunner(solr).run(project, projectsDir.resolve(project), iterations)
         }
@@ -82,14 +93,15 @@ fun main(args: Array<String>) {
 }
 
 private fun initProject(projectDir: Path, name: String) {
-    val dataDir = projectDir.resolve("data")
+    // Use data/slot_a/ so zero-downtime mode: swap alternates cleanly between slot_a and slot_b
+    val slotADir = projectDir.resolve("data/slot_a")
     val flowDir = projectDir.resolve("flow")
     val dashDir = projectDir.resolve("dashboards")
-    Files.createDirectories(dataDir)
+    Files.createDirectories(slotADir)
     Files.createDirectories(flowDir.resolve("sources"))
     Files.createDirectories(dashDir)
 
-    val coreProps = dataDir.resolve("core.properties")
+    val coreProps = slotADir.resolve("core.properties")
     if (!Files.exists(coreProps)) {
         Files.writeString(coreProps, "name=$name\nconfigSet=endeca_default\ndataDir=index\n", StandardCharsets.UTF_8)
     }
@@ -99,11 +111,12 @@ private fun initProject(projectDir: Path, name: String) {
         Files.writeString(
             flowYaml,
             """
-            mode: replace
+            mode: swap                          # "swap" (zero-downtime), "replace", or "upsert"
             batch_size: 5000
             threads: 6
+            skip_bad_rows: false
             csv:
-              file: "sources/data.csv"
+              file: "sources/*.csv"
               delimiter: ","
               has_header: true
             mapping:
@@ -143,7 +156,7 @@ private fun initProject(projectDir: Path, name: String) {
             StandardCharsets.UTF_8
         )
     }
-    println("Initialized portable project '$name' at: $projectDir")
+    println("Initialized portable project '$name' (swap-ready slot_a layout) at: $projectDir")
 }
 
 private fun printUsage() {
@@ -151,9 +164,11 @@ private fun printUsage() {
         """
         Analytics Flow CLI (Pure JVM + Apache Solr)
         Commands:
-          init <project>                      Create a new project with data/, flow/, dashboards/
+          init <project>                      Create a new swap-ready project (data/, flow/, dashboards/)
+          validate <project>                  Validate flow.yaml, CSV headers, transform script, and dashboards
+          stats <project>                     Show live Solr core stats (docs, size, segments, dashboards)
           generate <project> [--rows N]       Generate synthetic retail CSV (default 5,000,000 rows)
-          run <project>                       Stream-ingest CSV via flow/flow.yaml into Solr
+          run <project>                       Stream-ingest CSV(s) via flow/flow.yaml into Solr
           bench <project> [--iterations N]    Run Endeca faceted analytics benchmark suite
 
         Global options:

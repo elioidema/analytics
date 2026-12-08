@@ -4,50 +4,55 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.round
 
 /**
- * Pre-compiles declarative flow.yaml mapping expressions into fast lambdas
+ * Pre-compiles declarative flow.yaml mapping and filter expressions into fast lambdas
  * operating directly on column indices (zero regex overhead per row for 5M+ rows).
  */
 object ExpressionCompiler {
 
     private val colRefRegex = Regex("""^\$\{([^}]+)}$""")
     private val funcRegex = Regex("""^([a-zA-Z_][a-zA-Z0-9_]*)\((.*)\)$""")
-    private val arithmeticRegex = Regex("""^(.+?)\s*([+\-*/])\s*(.+)$""")
     private val templateVarRegex = Regex("""\$\{([^}]+)}""")
+    private val comparisonRegex = Regex("""^(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+)$""")
 
     fun compile(expr: String, headerIndex: Map<String, Int>): (Array<String>) -> Any? {
-        val trimmed = expr.trim()
+        val trimmed = stripOuterParens(expr.trim())
 
-        // 1. Direct column reference: ${col}
+        // 1. Direct column reference: ${col} or ${0} (headerless index)
         colRefRegex.matchEntire(trimmed)?.let { m ->
             val idx = requireCol(m.groupValues[1].trim(), headerIndex)
             return { row -> row.getOrNull(idx)?.takeIf { it.isNotEmpty() } }
         }
 
-        // 2. Function call (must check before arithmetic so nested args aren't split)
+        // 2. Single balanced function call (checked before binary arithmetic so args aren't split)
         funcRegex.matchEntire(trimmed)?.let { m ->
-            val fnName = m.groupValues[1].trim()
-            val argsStr = m.groupValues[2].trim()
             if (isBalancedSingleCall(trimmed)) {
+                val fnName = m.groupValues[1].trim()
+                val argsStr = m.groupValues[2].trim()
                 return compileFunction(fnName, splitArgs(argsStr), headerIndex)
             }
         }
 
-        // 3. Binary arithmetic: expr1 op expr2 (e.g. double(unit_price) * long(quantity))
-        arithmeticRegex.matchEntire(trimmed)?.let { m ->
-            val left = compileNumeric(m.groupValues[1].trim(), headerIndex)
-            val op = m.groupValues[2]
-            val right = compileNumeric(m.groupValues[3].trim(), headerIndex)
-            return when (op) {
-                "+" -> { row -> left(row) + right(row) }
-                "-" -> { row -> left(row) - right(row) }
-                "*" -> { row -> left(row) * right(row) }
-                "/" -> { row ->
+        // 3. Arithmetic expression with standard operator precedence (+,- lowest; *,/ higher)
+        findTopLevelOperator(trimmed, charArrayOf('+', '-'))?.let { (opIdx, op) ->
+            val left = compileNumeric(trimmed.substring(0, opIdx).trim(), headerIndex)
+            val right = compileNumeric(trimmed.substring(opIdx + 1).trim(), headerIndex)
+            return if (op == '+') { row -> left(row) + right(row) } else { row -> left(row) - right(row) }
+        }
+        findTopLevelOperator(trimmed, charArrayOf('*', '/'))?.let { (opIdx, op) ->
+            val left = compileNumeric(trimmed.substring(0, opIdx).trim(), headerIndex)
+            val right = compileNumeric(trimmed.substring(opIdx + 1).trim(), headerIndex)
+            return if (op == '*') {
+                { row -> left(row) * right(row) }
+            } else {
+                { row ->
                     val r = right(row)
                     if (r == 0.0) 0.0 else left(row) / r
                 }
-                else -> error("Unsupported operator: $op")
             }
         }
 
@@ -75,9 +80,51 @@ object ExpressionCompiler {
             }
         }
 
-        // 5. Constant literal
+        // 5. Numeric or string literal
+        trimmed.toDoubleOrNull()?.let { num -> return { num } }
         val unquoted = trimmed.removeSurrounding("'").removeSurrounding("\"")
         return { unquoted }
+    }
+
+    /**
+     * Compiles a row filter predicate such as:
+     *   "long(quantity) > 0"
+     *   "${region} != 'Test'"
+     *   "double(unit_price) >= 10 && long(quantity) > 0"
+     */
+    fun compileFilter(filterExpr: String, headerIndex: Map<String, Int>): (Array<String>) -> Boolean {
+        val trimmed = filterExpr.trim()
+        // Split on top-level && / ||
+        val andParts = splitLogical(trimmed, "&&")
+        if (andParts.size > 1) {
+            val preds = andParts.map { compileFilter(it, headerIndex) }
+            return { row -> preds.all { it(row) } }
+        }
+        val orParts = splitLogical(trimmed, "||")
+        if (orParts.size > 1) {
+            val preds = orParts.map { compileFilter(it, headerIndex) }
+            return { row -> preds.any { it(row) } }
+        }
+
+        val m = comparisonRegex.matchEntire(trimmed)
+            ?: error("Invalid filter expression '$filterExpr'. Expected comparison like 'long(qty) > 0' or '\${status} != \"CANCELLED\"'.")
+        val leftFn = compile(m.groupValues[1].trim(), headerIndex)
+        val op = m.groupValues[2]
+        val rightFn = compile(m.groupValues[3].trim(), headerIndex)
+
+        return { row ->
+            val l = leftFn(row)
+            val r = rightFn(row)
+            when (op) {
+                "==" -> compareValuesEqual(l, r)
+                "!=" -> !compareValuesEqual(l, r)
+                ">" -> toDouble(l) > toDouble(r)
+                ">=" -> toDouble(l) >= toDouble(r)
+                "<" -> toDouble(l) < toDouble(r)
+                "<=" -> toDouble(l) <= toDouble(r)
+                else -> false
+            }
+        }
     }
 
     private fun compileFunction(
@@ -94,6 +141,75 @@ object ExpressionCompiler {
             "long", "int" -> {
                 val idx = requireCol(unquote(args[0]), headerIndex)
                 val fn: (Array<String>) -> Any? = { row -> row.getOrNull(idx)?.trim()?.toLongOrNull() ?: 0L }
+                fn
+            }
+            "bool" -> {
+                val idx = requireCol(unquote(args[0]), headerIndex)
+                val fn: (Array<String>) -> Any? = { row ->
+                    val v = row.getOrNull(idx)?.trim()?.lowercase()
+                    v == "true" || v == "1" || v == "yes" || v == "y"
+                }
+                fn
+            }
+            "lower" -> {
+                val inner = compileArgOrCol(args[0], headerIndex)
+                val fn: (Array<String>) -> Any? = { row -> inner(row)?.toString()?.lowercase() }
+                fn
+            }
+            "upper" -> {
+                val inner = compileArgOrCol(args[0], headerIndex)
+                val fn: (Array<String>) -> Any? = { row -> inner(row)?.toString()?.uppercase() }
+                fn
+            }
+            "trim" -> {
+                val inner = compileArgOrCol(args[0], headerIndex)
+                val fn: (Array<String>) -> Any? = { row -> inner(row)?.toString()?.trim()?.takeIf { it.isNotEmpty() } }
+                fn
+            }
+            "coalesce" -> {
+                val fns = args.map { compileArgOrCol(it, headerIndex) }
+                val fn: (Array<String>) -> Any? = { row ->
+                    var found: Any? = null
+                    for (f in fns) {
+                        val v = f(row)
+                        if (v != null && v.toString().isNotBlank()) {
+                            found = v
+                            break
+                        }
+                    }
+                    found
+                }
+                fn
+            }
+            "concat" -> {
+                val fns = args.map { compileArgOrCol(it, headerIndex) }
+                val fn: (Array<String>) -> Any? = { row ->
+                    val sb = StringBuilder()
+                    for (f in fns) {
+                        val v = f(row)
+                        if (v != null) sb.append(v)
+                    }
+                    sb.toString().takeIf { it.isNotEmpty() }
+                }
+                fn
+            }
+            "replace" -> {
+                val inner = compileArgOrCol(args[0], headerIndex)
+                val target = unquote(args[1])
+                val repl = unquote(args[2])
+                val fn: (Array<String>) -> Any? = { row -> inner(row)?.toString()?.replace(target, repl) }
+                fn
+            }
+            "round" -> {
+                val inner = compileNumeric(args[0], headerIndex)
+                val decimals = if (args.size > 1) args[1].trim().toInt() else 2
+                val factor = 10.0.pow(decimals)
+                val fn: (Array<String>) -> Any? = { row -> round(inner(row) * factor) / factor }
+                fn
+            }
+            "abs" -> {
+                val inner = compileNumeric(args[0], headerIndex)
+                val fn: (Array<String>) -> Any? = { row -> abs(inner(row)) }
                 fn
             }
             "hierarchy" -> {
@@ -117,7 +233,6 @@ object ExpressionCompiler {
                 val hasTime = pattern.contains('H') || pattern.contains('h')
                 val formatter = DateTimeFormatter.ofPattern(pattern)
                 if (pattern == "yyyy-MM-dd") {
-                    // Fast path for standard ISO date strings (avoids DateTimeFormatter overhead for 5M rows)
                     val fn: (Array<String>) -> Any? = { row ->
                         val raw = row.getOrNull(idx)?.trim()
                         if (raw != null && raw.length == 10 && raw[4] == '-' && raw[7] == '-') {
@@ -147,16 +262,36 @@ object ExpressionCompiler {
         }
     }
 
+    private fun compileArgOrCol(arg: String, headerIndex: Map<String, Int>): (Array<String>) -> Any? {
+        val t = arg.trim()
+        if ((t.startsWith("'") && t.endsWith("'")) || (t.startsWith("\"") && t.endsWith("\""))) {
+            val lit = t.substring(1, t.length - 1)
+            return { lit }
+        }
+        if (headerIndex.containsKey(t) || t.toIntOrNull() != null) {
+            val idx = requireCol(t, headerIndex)
+            return { row -> row.getOrNull(idx)?.takeIf { it.isNotEmpty() } }
+        }
+        return compile(t, headerIndex)
+    }
+
     private fun compileNumeric(expr: String, headerIndex: Map<String, Int>): (Array<String>) -> Double {
         expr.toDoubleOrNull()?.let { c -> return { c } }
         val compiled = compile(expr, headerIndex)
-        return { row ->
-            when (val v = compiled(row)) {
-                is Number -> v.toDouble()
-                is String -> v.toDoubleOrNull() ?: 0.0
-                else -> 0.0
-            }
-        }
+        return { row -> toDouble(compiled(row)) }
+    }
+
+    private fun toDouble(v: Any?): Double = when (v) {
+        is Number -> v.toDouble()
+        is String -> v.trim().toDoubleOrNull() ?: 0.0
+        else -> 0.0
+    }
+
+    private fun compareValuesEqual(a: Any?, b: Any?): Boolean {
+        if (a == null && b == null) return true
+        if (a == null || b == null) return false
+        if (a is Number && b is Number) return a.toDouble() == b.toDouble()
+        return a.toString() == b.toString()
     }
 
     fun buildHierarchyPaths(indices: IntArray, row: Array<String>): List<String> {
@@ -174,16 +309,91 @@ object ExpressionCompiler {
         return result
     }
 
+    private fun stripOuterParens(s: String): String {
+        var cur = s
+        while (cur.startsWith('(') && cur.endsWith(')') && isBalancedSingleCall("f$cur")) {
+            cur = cur.substring(1, cur.length - 1).trim()
+        }
+        return cur
+    }
+
+    private fun findTopLevelOperator(s: String, ops: CharArray): Pair<Int, Char>? {
+        var depth = 0
+        var inQuotes = false
+        var quoteChar = '\''
+        // Scan right-to-left for left-associativity (a - b - c == (a - b) - c)
+        for (i in s.length - 1 downTo 1) {
+            val ch = s[i]
+            if (!inQuotes && (ch == '\'' || ch == '"')) {
+                inQuotes = true
+                quoteChar = ch
+            } else if (inQuotes && ch == quoteChar) {
+                inQuotes = false
+            } else if (!inQuotes) {
+                when (ch) {
+                    ')' -> depth++
+                    '(' -> depth--
+                    else -> if (depth == 0 && ops.contains(ch)) {
+                        // Avoid splitting inside ${...} or unary minus at start
+                        val prev = s.substring(0, i).trimEnd()
+                        if (prev.isNotEmpty() && prev.last() !in charArrayOf('+', '-', '*', '/', '(', ',')) {
+                            return i to ch
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun splitLogical(s: String, sep: String): List<String> {
+        val result = mutableListOf<String>()
+        var depth = 0
+        var inQuotes = false
+        var quoteChar = '\''
+        var start = 0
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (!inQuotes && (ch == '\'' || ch == '"')) {
+                inQuotes = true; quoteChar = ch
+            } else if (inQuotes && ch == quoteChar) {
+                inQuotes = false
+            } else if (!inQuotes) {
+                if (ch == '(') depth++
+                else if (ch == ')') depth--
+                else if (depth == 0 && s.startsWith(sep, i)) {
+                    result.add(s.substring(start, i).trim())
+                    i += sep.length
+                    start = i
+                    continue
+                }
+            }
+            i++
+        }
+        result.add(s.substring(start).trim())
+        return result
+    }
+
     private fun isBalancedSingleCall(s: String): Boolean {
         val openIdx = s.indexOf('(')
         if (openIdx < 0 || !s.endsWith(')')) return false
         var depth = 0
+        var inQuotes = false
+        var quoteChar = '\''
         for (i in openIdx until s.length) {
-            when (s[i]) {
-                '(' -> depth++
-                ')' -> {
-                    depth--
-                    if (depth == 0 && i < s.length - 1) return false
+            val ch = s[i]
+            if (!inQuotes && (ch == '\'' || ch == '"')) {
+                inQuotes = true; quoteChar = ch
+            } else if (inQuotes && ch == quoteChar) {
+                inQuotes = false
+            } else if (!inQuotes) {
+                when (ch) {
+                    '(' -> depth++
+                    ')' -> {
+                        depth--
+                        if (depth == 0 && i < s.length - 1) return false
+                    }
                 }
             }
         }
@@ -191,21 +401,26 @@ object ExpressionCompiler {
     }
 
     private fun splitArgs(argsStr: String): List<String> {
+        if (argsStr.isEmpty()) return emptyList()
         val result = mutableListOf<String>()
         val current = StringBuilder()
         var inQuotes = false
         var quoteChar = '\''
+        var depth = 0
         for (ch in argsStr) {
             if (!inQuotes && (ch == '\'' || ch == '"')) {
-                inQuotes = true
-                quoteChar = ch
-                current.append(ch)
+                inQuotes = true; quoteChar = ch; current.append(ch)
             } else if (inQuotes && ch == quoteChar) {
-                inQuotes = false
-                current.append(ch)
-            } else if (!inQuotes && ch == ',') {
-                result.add(current.toString().trim())
-                current.setLength(0)
+                inQuotes = false; current.append(ch)
+            } else if (!inQuotes) {
+                if (ch == '(') { depth++; current.append(ch) }
+                else if (ch == ')') { depth--; current.append(ch) }
+                else if (ch == ',' && depth == 0) {
+                    result.add(current.toString().trim())
+                    current.setLength(0)
+                } else {
+                    current.append(ch)
+                }
             } else {
                 current.append(ch)
             }
@@ -217,6 +432,9 @@ object ExpressionCompiler {
     private fun unquote(s: String): String =
         s.trim().removeSurrounding("'").removeSurrounding("\"").removePrefix("\${").removeSuffix("}")
 
-    private fun requireCol(colName: String, headerIndex: Map<String, Int>): Int =
-        headerIndex[colName] ?: error("CSV column '$colName' not found in header: ${headerIndex.keys}")
+    private fun requireCol(colName: String, headerIndex: Map<String, Int>): Int {
+        headerIndex[colName]?.let { return it }
+        colName.toIntOrNull()?.let { idx -> if (idx >= 0) return idx }
+        error("CSV column '$colName' not found in header: ${headerIndex.keys}")
+    }
 }

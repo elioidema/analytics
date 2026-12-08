@@ -10,7 +10,19 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.time.Duration
+
+data class CoreInfo(
+    val name: String,
+    val instanceDir: Path,
+    val dataDir: String,
+    val numDocs: Long,
+    val maxDoc: Long,
+    val deletedDocs: Long,
+    val segmentCount: Int,
+    val sizeInBytes: Long
+)
 
 class SolrHttpClient(
     baseUrl: String
@@ -36,39 +48,60 @@ class SolrHttpClient(
         }
     }
 
-    fun coreExists(coreName: String): Boolean {
-        val encoded = encode(coreName)
-        val req = HttpRequest.newBuilder()
-            .uri(URI.create("$solrUrl/admin/cores?action=STATUS&core=$encoded&wt=json"))
-            .GET()
-            .build()
-        val resp = client.send(req, HttpResponse.BodyHandlers.ofString())
+    fun getCoreInfo(coreName: String): CoreInfo? {
+        val resp = sendGet("$solrUrl/admin/cores?action=STATUS&core=${encode(coreName)}&wt=json")
         if (resp.statusCode() != 200) error("Solr STATUS failed (${resp.statusCode()}): ${resp.body()}")
-        val root = mapper.readTree(resp.body())
-        val coreNode = root.path("status").path(coreName)
-        return coreNode.isObject && coreNode.has("name")
+        val coreNode = mapper.readTree(resp.body()).path("status").path(coreName)
+        if (!coreNode.isObject || !coreNode.has("name")) return null
+        val index = coreNode.path("index")
+        return CoreInfo(
+            name = coreNode.path("name").asText(),
+            instanceDir = Paths.get(coreNode.path("instanceDir").asText()).normalize(),
+            dataDir = coreNode.path("dataDir").asText(),
+            numDocs = index.path("numDocs").asLong(0),
+            maxDoc = index.path("maxDoc").asLong(0),
+            deletedDocs = index.path("deletedDocs").asLong(0),
+            segmentCount = index.path("segmentCount").asInt(0),
+            sizeInBytes = index.path("sizeInBytes").asLong(0)
+        )
     }
 
-    fun ensureCore(coreName: String, projectDataDir: Path, configSet: String = "endeca_default") {
-        if (coreExists(coreName)) return
+    fun coreExists(coreName: String): Boolean = getCoreInfo(coreName) != null
 
-        Files.createDirectories(projectDataDir)
-        val propsFile = projectDataDir.resolve("core.properties")
-        if (Files.exists(propsFile)) {
-            // Core directory already has core.properties; ask Solr to reload/create or verify
-            val instanceDir = encode(projectDataDir.toAbsolutePath().normalize().toString())
-            val createUrl = "$solrUrl/admin/cores?action=CREATE&name=${encode(coreName)}&instanceDir=$instanceDir&configSet=${encode(configSet)}&dataDir=index&wt=json"
-            // If core.properties exists, Solr CREATE refuses unless removed first; remove & let CREATE write it or rewrite relative after
-            Files.deleteIfExists(propsFile)
-            val resp = sendGet(createUrl)
-            if (resp.statusCode() != 200) error("Failed to create Solr core '$coreName': ${resp.body()}")
-        } else {
-            val instanceDir = encode(projectDataDir.toAbsolutePath().normalize().toString())
-            val createUrl = "$solrUrl/admin/cores?action=CREATE&name=${encode(coreName)}&instanceDir=$instanceDir&configSet=${encode(configSet)}&dataDir=index&wt=json"
-            val resp = sendGet(createUrl)
-            if (resp.statusCode() != 200) error("Failed to create Solr core '$coreName': ${resp.body()}")
-        }
-        // Rewrite core.properties cleanly with strictly relative paths so the folder stays 100% movable
+    fun ensureCore(coreName: String, coreInstanceDir: Path, configSet: String = "endeca_default") {
+        if (coreExists(coreName)) return
+        createCore(coreName, coreInstanceDir, configSet)
+    }
+
+    fun createCore(coreName: String, coreInstanceDir: Path, configSet: String = "endeca_default") {
+        Files.createDirectories(coreInstanceDir)
+        val propsFile = coreInstanceDir.resolve("core.properties")
+        // Solr CREATE fails if core.properties already exists; remove first and rewrite clean relative properties after
+        Files.deleteIfExists(propsFile)
+
+        val instanceDir = encode(coreInstanceDir.toAbsolutePath().normalize().toString())
+        val createUrl = "$solrUrl/admin/cores?action=CREATE&name=${encode(coreName)}&instanceDir=$instanceDir&configSet=${encode(configSet)}&dataDir=index&wt=json"
+        val resp = sendGet(createUrl)
+        if (resp.statusCode() != 200) error("Failed to create Solr core '$coreName': ${resp.body()}")
+
+        writeRelativeCoreProperties(coreInstanceDir, coreName, configSet)
+    }
+
+    fun swapCores(liveCore: String, stagingCore: String) {
+        val url = "$solrUrl/admin/cores?action=SWAP&core=${encode(liveCore)}&other=${encode(stagingCore)}&wt=json"
+        val resp = sendGet(url)
+        if (resp.statusCode() != 200) error("Failed to SWAP cores '$liveCore' <-> '$stagingCore': ${resp.body()}")
+    }
+
+    fun unloadCore(coreName: String, deleteData: Boolean = true) {
+        val flags = if (deleteData) "&deleteIndex=true&deleteDataDir=true&deleteInstanceDir=true" else ""
+        val url = "$solrUrl/admin/cores?action=UNLOAD&core=${encode(coreName)}$flags&wt=json"
+        val resp = sendGet(url)
+        if (resp.statusCode() != 200) error("Failed to UNLOAD core '$coreName': ${resp.body()}")
+    }
+
+    fun writeRelativeCoreProperties(coreInstanceDir: Path, coreName: String, configSet: String = "endeca_default") {
+        val propsFile = coreInstanceDir.resolve("core.properties")
         Files.writeString(
             propsFile,
             "name=$coreName\nconfigSet=$configSet\ndataDir=index\n",
@@ -116,6 +149,19 @@ class SolrHttpClient(
         }
     }
 
+    fun optimize(coreName: String, maxSegments: Int) {
+        val req = HttpRequest.newBuilder()
+            .uri(URI.create("$solrUrl/${encode(coreName)}/update?optimize=true&maxSegments=$maxSegments&waitSearcher=true&wt=json"))
+            .header("Content-Type", "application/json")
+            .timeout(Duration.ofMinutes(15))
+            .POST(HttpRequest.BodyPublishers.ofString("{}"))
+            .build()
+        val resp = client.send(req, HttpResponse.BodyHandlers.ofString())
+        if (resp.statusCode() != 200) {
+            error("Solr optimize failed (${resp.statusCode()}): ${resp.body()}")
+        }
+    }
+
     fun query(coreName: String, jsonQuery: String): Pair<JsonNode, Double> {
         val startNs = System.nanoTime()
         val req = HttpRequest.newBuilder()
@@ -135,7 +181,7 @@ class SolrHttpClient(
     private fun sendGet(url: String): HttpResponse<String> {
         val req = HttpRequest.newBuilder()
             .uri(URI.create(url))
-            .timeout(Duration.ofSeconds(30))
+            .timeout(Duration.ofSeconds(60))
             .GET()
             .build()
         return client.send(req, HttpResponse.BodyHandlers.ofString())

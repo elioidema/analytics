@@ -48,10 +48,22 @@ gradle distBundle
 
 Open **http://localhost:8080/** for the Analytics Explorer UI (and **http://localhost:8080/solr/** for the Solr Admin UI).
 
-## Creating a New User Project
+## Creating & Managing User Projects
 
 ```powershell
+# Initialize a new swap-ready project (data/slot_a, flow/, dashboards/)
 .\build\dist\analytics-suite\engine\bin\flow.cmd init my_project
+
+# Validate flow.yaml, CSV headers, transform script, and dashboard specs
+.\build\dist\analytics-suite\engine\bin\flow.cmd validate my_project
+
+# Show live Solr core stats (docs, size, segments, dashboards)
+.\build\dist\analytics-suite\engine\bin\flow.cmd stats demo_retail
 ```
 
-This creates `projects/my_project/{data,flow,dashboards}`. Edit `flow/flow.yaml` and `dashboards/overview.yaml`, then run `flow.ps1 run my_project`.
+### Supported `flow/flow.yaml` Capabilities
+- **Modes**: `swap` (zero-downtime `slot_a` ↔ `slot_b` atomic Solr CoreAdmin `SWAP`), `replace`, or `upsert`
+- **Multi-file CSV Globs & Headerless CSV**: e.g. `file: "sources/*.csv"`, `has_header: false` (`${0}`, `${1}`)
+- **Pre-Compiled Mapping Expressions**: `${col}`, `double()`, `long()`, `bool()`, `isoDate()`, `hierarchy()`, `split()`, `lower()`, `upper()`, `trim()`, `coalesce()`, `concat()`, `replace()`, `round()`, `abs()`, and precedence-aware arithmetic (`+`, `-`, `*`, `/`)
+- **Row Filtering & Resilience**: `filter: "long(qty) > 0 && double(price) >= 10"`, `skip_bad_rows: true`, `optimize_segments: 4`
+- **Custom Transform Hook**: Optional `transform_script: "MyTransform.java"` implementing `com.analytics.flow.RowTransform` (compiled in-memory via host JDK 21 `javac`, zero extra dependencies, native JIT speed)
