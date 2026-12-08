@@ -3,7 +3,7 @@ import { formatValue } from "../metrics.js";
 
 const PALETTE = ["#2563eb", "#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
 
-export function ChartCard({ chart, onBucketClick }) {
+export function ChartCard({ chart, onBucketClick, onEditYaml }) {
   const containerRef = useRef(null);
   const instanceRef = useRef(null);
 
@@ -157,7 +157,12 @@ export function ChartCard({ chart, onBucketClick }) {
     <div class="card">
       <div class="card-header">
         <span>${chart.def.title}</span>
-        <span style="font-size:11px; color:#64748b; font-weight:400;">Click to refine</span>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:11px; color:#64748b; font-weight:400;">Click to refine</span>
+          ${onEditYaml && html`
+            <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this chart's YAML">YAML</button>
+          `}
+        </div>
       </div>
       <div class="chart-canvas" ref=${containerRef}></div>
     </div>

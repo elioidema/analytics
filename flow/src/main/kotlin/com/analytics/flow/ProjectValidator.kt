@@ -54,50 +54,72 @@ object ProjectValidator {
                 } else if (!cfg.mapping.containsKey("id")) {
                     errors.add("flow.yaml 'mapping' is missing required unique key field 'id'.")
                 }
-
-                // Resolve CSV files and compile all expressions against actual header
-                val files = try {
-                    CsvFileResolver.resolve(flowDir, cfg.csv.file)
-                } catch (e: Exception) {
-                    warnings.add("CSV check skipped: ${e.message}")
-                    emptyList()
+                if ((cfg.csv == null) == (cfg.jdbc == null)) {
+                    errors.add("flow.yaml must specify exactly one source block: either 'csv:' or 'jdbc:'.")
                 }
-                csvCount = files.size
 
-                if (files.isNotEmpty()) {
-                    val firstCsv = files.first()
-                    val delim = cfg.csv.delimiter.firstOrNull() ?: ','
-                    Files.newBufferedReader(firstCsv, Charset.forName(cfg.csv.charset)).use { r ->
-                        val it = CsvReader.builder().fieldSeparator(delim).ofCsvRecord(r).iterator()
-                        if (!it.hasNext()) {
-                            errors.add("CSV file is empty: $firstCsv")
-                        } else {
-                            val headerRec = it.next()
-                            val headerIdx = HashMap<String, Int>()
-                            for (i in 0 until headerRec.fieldCount) {
-                                val key = if (cfg.csv.hasHeader) headerRec.getField(i).trim() else i.toString()
-                                headerIdx[key] = i
-                            }
-                            for ((field, expr) in cfg.mapping) {
-                                try {
-                                    ExpressionCompiler.compile(expr, headerIdx)
-                                } catch (e: Exception) {
-                                    errors.add("flow.yaml mapping '$field: $expr' failed: ${e.message}")
+                // Validate CSV source if configured
+                cfg.csv?.let { csvCfg ->
+                    val files = try {
+                        CsvFileResolver.resolve(flowDir, csvCfg.file)
+                    } catch (e: Exception) {
+                        warnings.add("CSV check skipped: ${e.message}")
+                        emptyList()
+                    }
+                    csvCount = files.size
+
+                    if (files.isNotEmpty()) {
+                        val firstCsv = files.first()
+                        val delim = csvCfg.delimiter.firstOrNull() ?: ','
+                        Files.newBufferedReader(firstCsv, Charset.forName(csvCfg.charset)).use { r ->
+                            val it = CsvReader.builder().fieldSeparator(delim).ofCsvRecord(r).iterator()
+                            if (!it.hasNext()) {
+                                errors.add("CSV file is empty: $firstCsv")
+                            } else {
+                                val headerRec = it.next()
+                                val headerIdx = HashMap<String, Int>()
+                                for (i in 0 until headerRec.fieldCount) {
+                                    val key = if (csvCfg.hasHeader) headerRec.getField(i).trim() else i.toString()
+                                    headerIdx[key] = i
                                 }
-                            }
-                            cfg.filter?.let { fExpr ->
-                                try {
-                                    ExpressionCompiler.compileFilter(fExpr, headerIdx)
-                                } catch (e: Exception) {
-                                    errors.add("flow.yaml filter '$fExpr' failed: ${e.message}")
+                                for ((field, expr) in cfg.mapping) {
+                                    try {
+                                        ExpressionCompiler.compile(expr, headerIdx)
+                                    } catch (e: Exception) {
+                                        errors.add("flow.yaml mapping '$field: $expr' failed: ${e.message}")
+                                    }
+                                }
+                                cfg.filter?.let { fExpr ->
+                                    try {
+                                        ExpressionCompiler.compileFilter(fExpr, headerIdx)
+                                    } catch (e: Exception) {
+                                        errors.add("flow.yaml filter '$fExpr' failed: ${e.message}")
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
+                // Validate JDBC source if configured
+                cfg.jdbc?.let { jdbcCfg ->
+                    val resolvedUrl = EnvInterpolator.resolve(jdbcCfg.url)?.trim()
+                    if (resolvedUrl.isNullOrEmpty()) {
+                        errors.add("flow.yaml jdbc.url is empty or unresolved.")
+                    }
+                    if (jdbcCfg.query.isBlank()) {
+                        errors.add("flow.yaml jdbc.query must not be blank.")
+                    }
+                    jdbcCfg.driverJar?.let { jarRel ->
+                        val jarPath = flowDir.resolve(jarRel).normalize()
+                        if (!Files.exists(jarPath)) {
+                            errors.add("flow.yaml jdbc.driver_jar not found: $jarPath")
+                        }
+                    }
+                }
+
                 // Validate transform_script compiles cleanly
-                cfg.csv.transformScript?.let { scriptRel ->
+                cfg.transformScript?.let { scriptRel ->
                     try {
                         TransformCompiler.compile(flowDir.resolve(scriptRel).normalize())
                     } catch (e: Exception) {

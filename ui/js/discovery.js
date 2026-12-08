@@ -1,4 +1,12 @@
-import { load as parseYaml } from "../vendor/js-yaml.mjs";
+import { load as parseYaml, dump as stringifyYaml } from "../vendor/js-yaml.mjs";
+
+export function parseYamlText(text) {
+  return parseYaml(text);
+}
+
+export function dumpYaml(obj) {
+  return stringifyYaml(obj, { lineWidth: 120, noRefs: true, sortKeys: false });
+}
 
 export async function listProjects() {
   const resp = await fetch("/solr/admin/cores?action=STATUS&wt=json", { cache: "no-store" });
@@ -50,4 +58,13 @@ export async function loadDashboard(project, fileName) {
     return JSON.parse(text);
   }
   return parseYaml(text);
+}
+
+export async function loadFlowYaml(project) {
+  const url = `/projects/${encodeURIComponent(project)}/flow/flow.yaml`;
+  const resp = await fetch(url, { cache: "no-store" });
+  if (!resp.ok) {
+    throw new Error(`Could not load flow/flow.yaml for '${project}' (HTTP ${resp.status})`);
+  }
+  return await resp.text();
 }

@@ -24,6 +24,7 @@ $FlowJar = Join-Path $EngineDir "app\analytics-flow.jar"
 
 $env:ANALYTICS_PROJECTS_DIR = $ProjectsDir
 $env:ANALYTICS_SOLR_URL = $SolrUrl
+$env:ANALYTICS_DRIVERS_DIR = Join-Path $EngineDir "app\drivers"
 
 & java -Xmx1g -jar $FlowJar @FlowArgs
 exit $LASTEXITCODE

@@ -125,6 +125,7 @@ Add as many `.yaml` or `.json` files to `dashboards/` as you like — they hot-r
 **Built-in Explorer Capabilities:**
 - **Guided Navigation**: Multi-select OR/AND facets, collapsible hierarchies, range bands, inline metric bars, `By $`/`By #` sorting, facet search, and `"Show more"`.
 - **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios), click-to-filter charts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`), and **2D Pivot Cross-Tab heatmaps** with metric switchers.
+- **Live YAML Editor**: Click **`YAML`** on any component (KPIs, facet, chart, pivot, or table), **`Dashboard YAML`**, or **`Dataset YAML`** (`flow.yaml`) to edit live with syntax validation, **Download YAML**, or **Save to File** directly to disk (Chrome/Edge).
 - **Search & Export**: Autocomplete typeahead, YAML synonym curation (`curation.synonyms`), `<mark>` search highlighting, Record Inspector modal, URL-synced bookmarkable views, and **one-click CSV export**.
 
 ---
@@ -155,12 +156,35 @@ Move the whole `analytics-suite/` directory — or copy a single `projects/<name
 </details>
 
 <details>
-<summary><strong>Advanced <code>flow.yaml</code> Options</strong></summary>
+<summary><strong>SQL / JDBC Ingestion &amp; Advanced <code>flow.yaml</code> Options</strong></summary>
+
+Drop any vendor JDBC driver JAR (PostgreSQL, MySQL, Oracle, SQL Server, DuckDB, SQLite) into `engine/app/drivers/` or `projects/<name>/flow/drivers/`, then use a `jdbc:` block instead of `csv:` in `flow.yaml`:
+
+```yaml
+mode: swap
+batch_size: 5000
+threads: 6
+jdbc:
+  url: "jdbc:postgresql://localhost:5432/retail"
+  user: "${env:DB_USER}"
+  password: "${env:DB_PASS}"
+  fetch_size: 5000
+  query: |
+    SELECT o.order_id, p.brand, p.category, p.subcategory,
+           o.unit_price, o.quantity, o.order_date
+    FROM orders o JOIN products p ON o.sku = p.sku
+mapping:
+  id: "${order_id}"
+  dim_brand: "${brand}"
+  hier_category: "hierarchy(category, subcategory)"
+  num_revenue: "double(unit_price) * long(quantity)"
+  dt_order_date: "isoDate(order_date, 'yyyy-MM-dd')"
+```
 
 - **Zero-downtime updates**: `mode: swap` builds the new index in an inactive slot (`data/slot_a` ↔ `data/slot_b`) and atomically flips it via Solr CoreAdmin `SWAP`.
 - **Expressions**: `${col}`, `double()`, `long()`, `bool()`, `isoDate()`, `hierarchy()`, `split()`, `lower()`, `upper()`, `trim()`, `coalesce()`, `concat()`, `replace()`, `round()`, `abs()`, arithmetic (`+ - * /`), and headerless column indices (`${0}`).
-- **Filtering & resilience**: `filter: "long(qty) > 0 && double(price) >= 10"`, `skip_bad_rows: true`, `optimize_segments: 4`.
-- **Custom JVM transform hook**: Set `csv.transform_script: "MyTransform.java"` implementing `com.analytics.flow.RowTransform` — compiled in-memory by the host JDK 21 `javac` with zero extra JARs and native JIT speed.
+- **Filtering & resilience**: `filter: "long(qty) > 0 && double(price) >= 10"`, `skip_bad_rows: true`, `optimize_segments: 4`, `${env:VAR:-default}` interpolation.
+- **Custom JVM transform hook**: Set `transform_script: "MyTransform.java"` (under `csv:` or `jdbc:`) implementing `com.analytics.flow.RowTransform` — compiled in-memory by the host JDK 21 `javac` with zero extra JARs and native JIT speed.
 
 </details>
 

@@ -1,7 +1,7 @@
 import { html, useState } from "../../vendor/htm-preact.mjs";
 import { formatValue } from "../metrics.js";
 
-export function PivotCard({ pivot, onCellClick, onSingleRefine }) {
+export function PivotCard({ pivot, onCellClick, onSingleRefine, onEditYaml }) {
   const { def, cols, rows } = pivot;
   const metrics = def.metrics || [{ id: "count", label: "Count", expr: "count()", format: "integer" }];
   const [activeMetricId, setActiveMetricId] = useState(metrics[0]?.id || "count");
@@ -25,18 +25,23 @@ export function PivotCard({ pivot, onCellClick, onSingleRefine }) {
             ${def.rows.label || def.rows.field} × ${def.cols.label || def.cols.field} (click cell to cross-filter)
           </span>
         </div>
-        ${metrics.length > 1 && html`
-          <div class="pill-group">
-            ${metrics.map((m) => html`
-              <button
-                class="pill-btn ${m.id === activeMetric.id ? "active" : ""}"
-                onClick=${() => setActiveMetricId(m.id)}
-              >
-                ${m.label || m.id}
-              </button>
-            `)}
-          </div>
-        `}
+        <div style="display:flex; align-items:center; gap:8px;">
+          ${metrics.length > 1 && html`
+            <div class="pill-group">
+              ${metrics.map((m) => html`
+                <button
+                  class="pill-btn ${m.id === activeMetric.id ? "active" : ""}"
+                  onClick=${() => setActiveMetricId(m.id)}
+                >
+                  ${m.label || m.id}
+                </button>
+              `)}
+            </div>
+          `}
+          ${onEditYaml && html`
+            <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this pivot's YAML">YAML</button>
+          `}
+        </div>
       </div>
       <div class="table-wrap">
         <table class="pivot-table">

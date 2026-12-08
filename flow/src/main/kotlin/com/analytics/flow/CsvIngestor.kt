@@ -8,6 +8,10 @@ import java.nio.charset.Charset
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.ResultSet
+import java.sql.Timestamp
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
@@ -23,7 +27,6 @@ object CsvFileResolver {
             return listOf(single)
         }
 
-        // Split into static base directory and relative glob pattern
         val normalized = pattern.replace('\\', '/')
         val firstWildcard = normalized.indexOfFirst { it == '*' || it == '?' || it == '[' }
         val lastSlashBeforeWild = normalized.lastIndexOf('/', firstWildcard)
@@ -51,6 +54,15 @@ object CsvFileResolver {
     }
 }
 
+/**
+ * Unified high-throughput streaming ingestor supporting BOTH:
+ *   - CSV files / globs (FastCSV)
+ *   - SQL databases via JDBC (ResultSet cursor streaming + dynamic vendor driver JARs)
+ *
+ * Both sources share the exact same pre-compiled ExpressionCompiler, row filtering,
+ * in-memory compiled RowTransform hook, multi-threaded JSON batching, and zero-downtime
+ * atomic core SWAP (slot_a <-> slot_b).
+ */
 class CsvIngestor(
     private val solr: SolrHttpClient
 ) {
@@ -67,6 +79,14 @@ class CsvIngestor(
         val totalSeconds: Double
     )
 
+    private class RowStreamStats {
+        var indexedRows: Long = 0L
+        var filteredRows: Long = 0L
+        var badRows: Long = 0L
+        var lastLogRows: Long = 0L
+        var inBatch: Int = 0
+    }
+
     fun run(projectName: String, projectDir: Path): IngestResult {
         val flowDir = projectDir.resolve("flow")
         val dataDir = projectDir.resolve("data")
@@ -74,23 +94,38 @@ class CsvIngestor(
         require(Files.exists(configFile)) { "Missing flow config: $configFile" }
 
         val config = FlowConfigLoader.load(configFile)
-        val csvFiles = CsvFileResolver.resolve(flowDir, config.csv.file)
-        val totalBytes = csvFiles.sumOf { Files.size(it) }
+        require((config.csv != null) xor (config.jdbc != null)) {
+            "flow.yaml must define exactly one source block: either 'csv:' or 'jdbc:'"
+        }
 
-        val rowTransform: RowTransform? = config.csv.transformScript?.let { scriptRel ->
+        val rowTransform: RowTransform? = config.transformScript?.let { scriptRel ->
             val scriptPath = flowDir.resolve(scriptRel).normalize()
             println("   Compiling transform script: $scriptPath")
             TransformCompiler.compile(scriptPath)
         }
 
-        println("== Running CSV flow for project '$projectName' ==")
-        println(
-            String.format(
-                Locale.US,
-                "   Files: %d (%.1f MB total) | Mode: %s | Batch: %d | Threads: %d",
-                csvFiles.size, totalBytes / 1_048_576.0, config.mode, config.batchSize, config.threads
+        val csvFiles = config.csv?.let { CsvFileResolver.resolve(flowDir, it.file) } ?: emptyList()
+
+        if (config.csv != null) {
+            val totalBytes = csvFiles.sumOf { Files.size(it) }
+            println("== Running CSV flow for project '$projectName' ==")
+            println(
+                String.format(
+                    Locale.US,
+                    "   Files: %d (%.1f MB total) | Mode: %s | Batch: %d | Threads: %d",
+                    csvFiles.size, totalBytes / 1_048_576.0, config.mode, config.batchSize, config.threads
+                )
             )
-        )
+        } else if (config.jdbc != null) {
+            println("== Running JDBC SQL flow for project '$projectName' ==")
+            println(
+                String.format(
+                    Locale.US,
+                    "   URL: %s | FetchSize: %d | Mode: %s | Batch: %d | Threads: %d",
+                    EnvInterpolator.resolve(config.jdbc.url), config.jdbc.fetchSize, config.mode, config.batchSize, config.threads
+                )
+            )
+        }
 
         // Determine target core (supports zero-downtime slot_a <-> slot_b atomic SWAP)
         val mode = config.mode.lowercase()
@@ -164,135 +199,92 @@ class CsvIngestor(
             }
         }
 
-        val delimiter = config.csv.delimiter.firstOrNull() ?: ','
-        val charset = Charset.forName(config.csv.charset)
-        var indexedRows = 0L
-        var filteredRows = 0L
-        var badRows = 0L
-        var lastLogRows = 0L
-
+        val stats = RowStreamStats()
         val baos = ByteArrayOutputStream(batchSize * 256)
         var gen: JsonGenerator = startBatch(baos)
-        var inBatch = 0
 
-        try {
-            for (csvPath in csvFiles) {
-                Files.newBufferedReader(csvPath, charset).use { reader ->
-                    val csvReader = CsvReader.builder()
-                        .fieldSeparator(delimiter)
-                        .ofCsvRecord(reader)
+        fun emitRow(
+            sourceLabel: String,
+            rowBuffer: Array<String>,
+            fieldNames: List<String>,
+            evaluators: List<(Array<String>) -> Any?>,
+            filterFn: ((Array<String>) -> Boolean)?,
+            docMap: LinkedHashMap<String, Any?>?
+        ) {
+            workerError.get()?.let { throw it }
+            try {
+                if (filterFn != null && !filterFn(rowBuffer)) {
+                    stats.filteredRows++
+                    return
+                }
 
-                    val iterator = csvReader.iterator()
-                    if (!iterator.hasNext()) return@use
-
-                    val headerIndex = HashMap<String, Int>()
-                    var firstDataRecord: de.siegmar.fastcsv.reader.CsvRecord? = null
-                    val colCount: Int
-
-                    if (config.csv.hasHeader) {
-                        val headerRecord = iterator.next()
-                        colCount = headerRecord.fieldCount
-                        for (i in 0 until colCount) {
-                            headerIndex[headerRecord.getField(i).trim()] = i
-                        }
-                    } else {
-                        firstDataRecord = iterator.next()
-                        colCount = firstDataRecord.fieldCount
-                        for (i in 0 until colCount) {
-                            headerIndex[i.toString()] = i
-                        }
+                if (rowTransform != null && docMap != null) {
+                    docMap.clear()
+                    for (f in fieldNames.indices) {
+                        val value = evaluators[f](rowBuffer)
+                        if (value != null) docMap[fieldNames[f]] = value
                     }
-
-                    val fieldNames = ArrayList<String>(config.mapping.size)
-                    val evaluators = ArrayList<(Array<String>) -> Any?>(config.mapping.size)
-                    for ((solrField, expr) in config.mapping) {
-                        fieldNames.add(solrField)
-                        evaluators.add(ExpressionCompiler.compile(expr, headerIndex))
+                    if (!rowTransform.transform(docMap)) {
+                        stats.filteredRows++
+                        return
                     }
-                    val filterFn = config.filter?.let { ExpressionCompiler.compileFilter(it, headerIndex) }
-
-                    var rowBuffer = Array(colCount) { "" }
-                    val docMap = if (rowTransform != null) LinkedHashMap<String, Any?>(fieldNames.size * 2) else null
-
-                    fun processRecord(rec: de.siegmar.fastcsv.reader.CsvRecord) {
-                        workerError.get()?.let { throw it }
-
-                        if (rec.fieldCount > rowBuffer.size) {
-                            rowBuffer = Array(rec.fieldCount) { "" }
-                        }
-                        for (i in 0 until rec.fieldCount) rowBuffer[i] = rec.getField(i)
-                        for (i in rec.fieldCount until rowBuffer.size) rowBuffer[i] = ""
-
-                        try {
-                            if (filterFn != null && !filterFn(rowBuffer)) {
-                                filteredRows++
-                                return
-                            }
-
-                            if (rowTransform != null && docMap != null) {
-                                docMap.clear()
-                                for (f in fieldNames.indices) {
-                                    val value = evaluators[f](rowBuffer)
-                                    if (value != null) docMap[fieldNames[f]] = value
-                                }
-                                if (!rowTransform.transform(docMap)) {
-                                    filteredRows++
-                                    return
-                                }
-                                gen.writeStartObject()
-                                for ((k, v) in docMap) {
-                                    if (v != null) writeJsonValue(gen, k, v)
-                                }
-                                gen.writeEndObject()
-                            } else {
-                                gen.writeStartObject()
-                                for (f in fieldNames.indices) {
-                                    val value = evaluators[f](rowBuffer) ?: continue
-                                    writeJsonValue(gen, fieldNames[f], value)
-                                }
-                                gen.writeEndObject()
-                            }
-
-                            inBatch++
-                            indexedRows++
-
-                            if (inBatch >= batchSize) {
-                                gen.writeEndArray()
-                                gen.close()
-                                queue.put(baos.toByteArray())
-                                baos.reset()
-                                gen = startBatch(baos)
-                                inBatch = 0
-
-                                if (indexedRows - lastLogRows >= 250_000) {
-                                    val elapsedSec = (System.nanoTime() - startNs) / 1_000_000_000.0
-                                    println(
-                                        String.format(
-                                            Locale.US,
-                                            "   [%,10d rows] %,8.0f docs/sec | elapsed %.1fs",
-                                            indexedRows, indexedRows / elapsedSec, elapsedSec
-                                        )
-                                    )
-                                    lastLogRows = indexedRows
-                                }
-                            }
-                        } catch (ex: Exception) {
-                            if (!config.skipBadRows) throw ex
-                            badRows++
-                            if (badRows <= 5) {
-                                System.err.println("   [WARN] Skipped bad row #$badRows in ${csvPath.fileName}: ${ex.message}")
-                            }
-                        }
+                    gen.writeStartObject()
+                    for ((k, v) in docMap) {
+                        if (v != null) writeJsonValue(gen, k, v)
                     }
+                    gen.writeEndObject()
+                } else {
+                    gen.writeStartObject()
+                    for (f in fieldNames.indices) {
+                        val value = evaluators[f](rowBuffer) ?: continue
+                        writeJsonValue(gen, fieldNames[f], value)
+                    }
+                    gen.writeEndObject()
+                }
 
-                    firstDataRecord?.let { processRecord(it) }
-                    while (iterator.hasNext()) {
-                        processRecord(iterator.next())
+                stats.inBatch++
+                stats.indexedRows++
+
+                if (stats.inBatch >= batchSize) {
+                    gen.writeEndArray()
+                    gen.close()
+                    queue.put(baos.toByteArray())
+                    baos.reset()
+                    gen = startBatch(baos)
+                    stats.inBatch = 0
+
+                    if (stats.indexedRows - stats.lastLogRows >= 250_000) {
+                        val elapsedSec = (System.nanoTime() - startNs) / 1_000_000_000.0
+                        println(
+                            String.format(
+                                Locale.US,
+                                "   [%,10d rows] %,8.0f docs/sec | elapsed %.1fs",
+                                stats.indexedRows, stats.indexedRows / elapsedSec, elapsedSec
+                            )
+                        )
+                        stats.lastLogRows = stats.indexedRows
                     }
                 }
+            } catch (ex: Exception) {
+                if (!config.skipBadRows) throw ex
+                stats.badRows++
+                if (stats.badRows <= 5) {
+                    System.err.println("   [WARN] Skipped bad row #${stats.badRows} in $sourceLabel: ${ex.message}")
+                }
+            }
+        }
+
+        val sourcesProcessed: Int
+        try {
+            if (config.csv != null) {
+                sourcesProcessed = csvFiles.size
+                streamCsvSources(config, config.csv, csvFiles, rowTransform != null, ::emitRow)
+            } else {
+                sourcesProcessed = 1
+                streamJdbcSource(flowDir, config, config.jdbc!!, rowTransform != null, ::emitRow)
             }
 
-            if (inBatch > 0) {
+            if (stats.inBatch > 0) {
                 gen.writeEndArray()
                 gen.close()
                 queue.put(baos.toByteArray())
@@ -302,7 +294,6 @@ class CsvIngestor(
         } catch (t: Throwable) {
             queue.put(sentinel)
             executor.shutdownNow()
-            // Clean up failed staging core so live core stays completely untouched
             stagingCore?.let { runCatching { solr.unloadCore(it, deleteData = true) } }
             throw t
         }
@@ -337,15 +328,134 @@ class CsvIngestor(
         }
 
         val totalSec = (System.nanoTime() - startNs) / 1_000_000_000.0
-        val rate = if (totalSec > 0) indexedRows / totalSec else 0.0
+        val rate = if (totalSec > 0) stats.indexedRows / totalSec else 0.0
         println(
             String.format(
                 Locale.US,
                 "== Ingested %,d rows (filtered: %,d, bad: %,d) in %.2fs (avg %,8.0f docs/sec; stream %.2fs + commit %.2fs) ==",
-                indexedRows, filteredRows, badRows, totalSec, rate, streamSec, commitSec
+                stats.indexedRows, stats.filteredRows, stats.badRows, totalSec, rate, streamSec, commitSec
             )
         )
-        return IngestResult(indexedRows, filteredRows, badRows, csvFiles.size, swapped, streamSec, commitSec, totalSec)
+        return IngestResult(stats.indexedRows, stats.filteredRows, stats.badRows, sourcesProcessed, swapped, streamSec, commitSec, totalSec)
+    }
+
+    private fun streamCsvSources(
+        config: FlowConfig,
+        csvCfg: CsvConfig,
+        csvFiles: List<Path>,
+        hasTransform: Boolean,
+        emitRow: (String, Array<String>, List<String>, List<(Array<String>) -> Any?>, ((Array<String>) -> Boolean)?, LinkedHashMap<String, Any?>?) -> Unit
+    ) {
+        val delimiter = csvCfg.delimiter.firstOrNull() ?: ','
+        val charset = Charset.forName(csvCfg.charset)
+
+        for (csvPath in csvFiles) {
+            Files.newBufferedReader(csvPath, charset).use { reader ->
+                val csvReader = CsvReader.builder()
+                    .fieldSeparator(delimiter)
+                    .ofCsvRecord(reader)
+
+                val iterator = csvReader.iterator()
+                if (!iterator.hasNext()) return@use
+
+                val headerIndex = HashMap<String, Int>()
+                var firstDataRecord: de.siegmar.fastcsv.reader.CsvRecord? = null
+                val colCount: Int
+
+                if (csvCfg.hasHeader) {
+                    val headerRecord = iterator.next()
+                    colCount = headerRecord.fieldCount
+                    for (i in 0 until colCount) {
+                        headerIndex[headerRecord.getField(i).trim()] = i
+                    }
+                } else {
+                    firstDataRecord = iterator.next()
+                    colCount = firstDataRecord.fieldCount
+                    for (i in 0 until colCount) {
+                        headerIndex[i.toString()] = i
+                    }
+                }
+
+                val (fieldNames, evaluators, filterFn) = compileMappings(config, headerIndex)
+                var rowBuffer = Array(colCount) { "" }
+                val docMap = if (hasTransform) LinkedHashMap<String, Any?>(fieldNames.size * 2) else null
+
+                fun feed(rec: de.siegmar.fastcsv.reader.CsvRecord) {
+                    if (rec.fieldCount > rowBuffer.size) rowBuffer = Array(rec.fieldCount) { "" }
+                    for (i in 0 until rec.fieldCount) rowBuffer[i] = rec.getField(i)
+                    for (i in rec.fieldCount until rowBuffer.size) rowBuffer[i] = ""
+                    emitRow(csvPath.fileName.toString(), rowBuffer, fieldNames, evaluators, filterFn, docMap)
+                }
+
+                firstDataRecord?.let { feed(it) }
+                while (iterator.hasNext()) feed(iterator.next())
+            }
+        }
+    }
+
+    private fun streamJdbcSource(
+        flowDir: Path,
+        config: FlowConfig,
+        jdbcCfg: JdbcConfig,
+        hasTransform: Boolean,
+        emitRow: (String, Array<String>, List<String>, List<(Array<String>) -> Any?>, ((Array<String>) -> Boolean)?, LinkedHashMap<String, Any?>?) -> Unit
+    ) {
+        JdbcDriverLoader.openConnection(flowDir, jdbcCfg).use { opened ->
+            val conn = opened.connection
+            // Cursor-based streaming requires autoCommit=false on PostgreSQL and several other JDBC drivers
+            runCatching { conn.autoCommit = false }
+            runCatching { conn.isReadOnly = true }
+
+            conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).use { stmt ->
+                if (jdbcCfg.fetchSize > 0) {
+                    runCatching { stmt.fetchSize = jdbcCfg.fetchSize }
+                }
+                stmt.executeQuery(jdbcCfg.query).use { rs ->
+                    val meta = rs.metaData
+                    val colCount = meta.columnCount
+                    val headerIndex = HashMap<String, Int>(colCount * 4)
+                    for (c in 1..colCount) {
+                        val label = meta.getColumnLabel(c).trim()
+                        headerIndex[label] = c - 1
+                        // Also register lowercase alias so case-insensitive SQL engines (H2/Oracle/Postgres) match seamlessly
+                        headerIndex.putIfAbsent(label.lowercase(), c - 1)
+                        headerIndex.putIfAbsent((c - 1).toString(), c - 1)
+                    }
+
+                    val (fieldNames, evaluators, filterFn) = compileMappings(config, headerIndex)
+                    val rowBuffer = Array(colCount) { "" }
+                    val docMap = if (hasTransform) LinkedHashMap<String, Any?>(fieldNames.size * 2) else null
+
+                    while (rs.next()) {
+                        for (c in 1..colCount) {
+                            rowBuffer[c - 1] = jdbcValueToString(rs.getObject(c))
+                        }
+                        emitRow("jdbc", rowBuffer, fieldNames, evaluators, filterFn, docMap)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun jdbcValueToString(value: Any?): String = when (value) {
+        null -> ""
+        is Timestamp -> value.toInstant().atOffset(ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT)
+        is java.sql.Date -> value.toLocalDate().toString()
+        else -> value.toString()
+    }
+
+    private fun compileMappings(
+        config: FlowConfig,
+        headerIndex: Map<String, Int>
+    ): Triple<List<String>, List<(Array<String>) -> Any?>, ((Array<String>) -> Boolean)?> {
+        val fieldNames = ArrayList<String>(config.mapping.size)
+        val evaluators = ArrayList<(Array<String>) -> Any?>(config.mapping.size)
+        for ((solrField, expr) in config.mapping) {
+            fieldNames.add(solrField)
+            evaluators.add(ExpressionCompiler.compile(expr, headerIndex))
+        }
+        val filterFn = config.filter?.let { ExpressionCompiler.compileFilter(it, headerIndex) }
+        return Triple(fieldNames, evaluators, filterFn)
     }
 
     private fun startBatch(baos: ByteArrayOutputStream): JsonGenerator {

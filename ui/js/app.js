@@ -1,5 +1,5 @@
 import { html, render, useState, useEffect, useCallback, useRef } from "../vendor/htm-preact.mjs";
-import { listProjects, listDashboards, loadDashboard } from "./discovery.js";
+import { listProjects, listDashboards, loadDashboard, loadFlowYaml } from "./discovery.js";
 import { readUrlState, writeUrlState } from "./state.js";
 import {
   createInitialState,
@@ -11,6 +11,7 @@ import {
 import { formatValue } from "./metrics.js";
 import { ChartCard } from "./components/ChartCard.js";
 import { PivotCard } from "./components/PivotCard.js";
+import { YamlEditorDrawer } from "./components/YamlEditorDrawer.js";
 
 function App() {
   const initialUrl = useRef(readUrlState());
@@ -21,6 +22,11 @@ function App() {
   const [dashboards, setDashboards] = useState([]);
   const [dashFile, setDashFile] = useState("");
   const [dashboard, setDashboard] = useState(null);
+  const [savedDashboard, setSavedDashboard] = useState(null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [flowYamlText, setFlowYamlText] = useState("");
+  const [flowError, setFlowError] = useState(null);
+  const [editorTarget, setEditorTarget] = useState(null);
   const [navState, setNavState] = useState(null);
   const [searchDraft, setSearchDraft] = useState("");
   const [facetSearchDraft, setFacetSearchDraft] = useState({});
@@ -49,10 +55,18 @@ function App() {
       .catch((e) => setError(e.message));
   }, []);
 
-  // 2. Discover dashboards whenever project changes (honoring ?d= from URL)
+  // 2. Discover dashboards & load flow.yaml whenever project changes (honoring ?d= from URL)
   useEffect(() => {
     if (!project) return;
     setError(null);
+    setFlowError(null);
+    loadFlowYaml(project)
+      .then((txt) => setFlowYamlText(txt))
+      .catch((e) => {
+        setFlowYamlText("");
+        setFlowError(e.message);
+      });
+
     listDashboards(project)
       .then((files) => {
         setDashboards(files);
@@ -74,6 +88,8 @@ function App() {
     loadDashboard(project, dashFile)
       .then((spec) => {
         setDashboard(spec);
+        setSavedDashboard(spec);
+        setIsDirty(false);
         const restored = pendingUrlNav.current;
         pendingUrlNav.current = null;
         const init = createInitialState(spec, restored);
@@ -280,6 +296,17 @@ function App() {
     }, 180);
   };
 
+  const handleApplyDashboard = useCallback((nextDash) => {
+    setDashboard(nextDash);
+    setIsDirty(true);
+  }, []);
+
+  const handleResetDashboard = useCallback(() => {
+    if (!savedDashboard) return;
+    setDashboard(savedDashboard);
+    setIsDirty(false);
+  }, [savedDashboard]);
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setSuggestions(null);
@@ -429,6 +456,26 @@ function App() {
           </button>
         `}
 
+        ${dashboard && html`
+          <button
+            class="btn btn-dark"
+            onClick=${() => setEditorTarget({ mode: "dashboard", title: `Full Dashboard (${dashFile})` })}
+            title="Edit complete dashboard YAML"
+          >
+            Dashboard YAML ${isDirty ? "●" : ""}
+          </button>
+        `}
+
+        ${project && html`
+          <button
+            class="btn btn-dark"
+            onClick=${() => setEditorTarget({ mode: "flow", title: "Dataset Mapping (flow.yaml)" })}
+            title="View & edit dataset ingestion mapping (flow.yaml)"
+          >
+            Dataset YAML
+          </button>
+        `}
+
         ${result && html`
           <span class="timing-pill" onClick=${() => setShowDiag((v) => !v)} title="Click to toggle Solr Query Diagnostics">
             Solr ${result.qTime}ms · Total ${roundTripMs}ms
@@ -439,7 +486,7 @@ function App() {
       <div class="workspace ${loading ? "loading-dim" : ""}">
         <!-- Left Guided Navigation Sidebar -->
         <aside class="sidebar">
-          ${(result?.facets || []).map(({ def, buckets, maxMetric, numBuckets }) => {
+          ${(result?.facets || []).map(({ def, buckets, maxMetric, numBuckets }, facetIdx) => {
             const activeHier = navState?.hierFilter?.[def.field];
             const hierCrumbs = activeHier ? activeHier.slice(activeHier.indexOf("/") + 1).split("/") : [];
             const defaultLimit = def.limit || 15;
@@ -465,6 +512,11 @@ function App() {
                     <span class="facet-badge">
                       ${def.type === "hierarchy" ? "Hierarchy" : def.multi_select === "OR" ? "Multi-OR" : def.type}
                     </span>
+                    <button
+                      class="yaml-edit-btn"
+                      onClick=${() => setEditorTarget({ mode: "component", section: "facets", index: facetIdx, title: `Facet: ${def.label}` })}
+                      title="Edit this facet's YAML"
+                    >YAML</button>
                   </div>
                 </div>
 
@@ -601,32 +653,48 @@ function App() {
 
           <!-- KPI Strip -->
           ${result?.kpis?.length > 0 && html`
-            <section class="kpi-grid">
-              ${result.kpis.map((k) => html`
-                <div class="kpi-card" key=${k.id}>
-                  <div class="kpi-label">${k.label}</div>
-                  <div class="kpi-value">${formatValue(k.value, k.format)}</div>
-                </div>
-              `)}
+            <section class="kpi-section">
+              <div class="section-bar">
+                <span class="section-bar-label">Key Metrics (KPIs)</span>
+                <button
+                  class="yaml-edit-btn"
+                  onClick=${() => setEditorTarget({ mode: "component", section: "kpis", title: "KPIs Block" })}
+                  title="Edit KPIs YAML"
+                >YAML</button>
+              </div>
+              <div class="kpi-grid">
+                ${result.kpis.map((k) => html`
+                  <div class="kpi-card" key=${k.id}>
+                    <div class="kpi-label">${k.label}</div>
+                    <div class="kpi-value">${formatValue(k.value, k.format)}</div>
+                  </div>
+                `)}
+              </div>
             </section>
           `}
 
           <!-- Charts -->
           ${result?.charts?.length > 0 && html`
             <section class="chart-grid">
-              ${result.charts.map((ch) => html`
-                <${ChartCard} key=${ch.def.id} chart=${ch} onBucketClick=${handleChartClick} />
+              ${result.charts.map((ch, chartIdx) => html`
+                <${ChartCard}
+                  key=${ch.def.id}
+                  chart=${ch}
+                  onBucketClick=${handleChartClick}
+                  onEditYaml=${() => setEditorTarget({ mode: "component", section: "charts", index: chartIdx, title: `Chart: ${ch.def.title}` })}
+                />
               `)}
             </section>
           `}
 
           <!-- 2D Pivot / Cross-Tab Matrices -->
-          ${(result?.pivots || []).map((pv) => html`
+          ${(result?.pivots || []).map((pv, pivotIdx) => html`
             <${PivotCard}
               key=${pv.def.id}
               pivot=${pv}
               onCellClick=${refinePair}
               onSingleRefine=${toggleTerm}
+              onEditYaml=${() => setEditorTarget({ mode: "component", section: "pivots", index: pivotIdx, title: `Pivot: ${pv.def.title}` })}
             />
           `)}
 
@@ -637,13 +705,18 @@ function App() {
                 <span>
                   ${`${navState?.rollup ? "Rolled-Up Entities" : "Matching Records"} (${result.numFound.toLocaleString()})`}
                 </span>
-                <div style="display:flex; align-items:center; gap:10px;">
+                <div style="display:flex; align-items:center; gap:8px;">
                   <span style="font-size:12px; color:#64748b; font-weight:400;">
                     Sort: ${navState.sort}
                   </span>
                   <button class="btn" disabled=${exporting} onClick=${handleExportCsv} title="Download up to 50,000 filtered rows directly from Solr as CSV">
                     ${exporting ? "Exporting..." : "Export CSV"}
                   </button>
+                  <button
+                    class="yaml-edit-btn"
+                    onClick=${() => setEditorTarget({ mode: "component", section: "records_table", title: "Records Table" })}
+                    title="Edit records_table YAML"
+                  >YAML</button>
                 </div>
               </div>
               <div class="table-wrap">
@@ -730,6 +803,21 @@ function App() {
           </div>
         </div>
       `}
+      <!-- YAML Editor Slide-Over Drawer -->
+      <${YamlEditorDrawer}
+        target=${editorTarget}
+        project=${project}
+        dashFile=${dashFile}
+        dashboard=${dashboard}
+        isDirty=${isDirty}
+        flowYamlText=${flowYamlText}
+        flowError=${flowError}
+        onClose=${() => setEditorTarget(null)}
+        onSwitchTarget=${(next) => setEditorTarget(next)}
+        onApplyDashboard=${handleApplyDashboard}
+        onResetDashboard=${handleResetDashboard}
+        onUpdateFlowYaml=${(txt) => setFlowYamlText(txt)}
+      />
     </div>
   `;
 }

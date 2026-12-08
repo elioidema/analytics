@@ -16,7 +16,17 @@
           </New>
         </Arg>
       </Call>
-      <!-- Rule 2: Block everything else (data/, flow/, etc.) -->
+      <!-- Rule 2: Allow read-only access to /projects/<project>/flow/flow.yaml (mapping config only; keeps sources/ private) -->
+      <Call name="addRule">
+        <Arg>
+          <New class="org.eclipse.jetty.rewrite.handler.RewriteRegexRule">
+            <Set name="regex">^(/projects)?/[^/]+/flow/flow\.ya?ml$</Set>
+            <Set name="replacement">$0</Set>
+            <Set name="terminating">true</Set>
+          </New>
+        </Arg>
+      </Call>
+      <!-- Rule 3: Block everything else (data/, flow/sources/, scripts, etc.) -->
       <Call name="addRule">
         <Arg>
           <New class="org.eclipse.jetty.rewrite.handler.ResponsePatternRule">

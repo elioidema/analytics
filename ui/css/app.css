@@ -577,3 +577,197 @@ tbody tr:hover { background: #f8fafc; }
 }
 .ta-count { font-size: 11.5px; color: var(--muted); }
 .hl-mark { background: #fef08a; color: #0f172a; padding: 0 2px; border-radius: 2px; }
+
+/* Component YAML Edit Button & Section Bar */
+.section-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.section-bar-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.yaml-edit-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: #475569;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-transform: uppercase;
+}
+.yaml-edit-btn:hover {
+  background: #0f172a;
+  color: #38bdf8;
+  border-color: #0f172a;
+}
+
+/* YAML Editor Slide-Over Drawer */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 60;
+  display: flex;
+  justify-content: flex-end;
+}
+.drawer-panel {
+  width: min(620px, 95vw);
+  height: 100vh;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -12px 0 40px rgba(15, 23, 42, 0.25);
+}
+.drawer-header {
+  padding: 12px 16px;
+  background: #0f172a;
+  color: #f8fafc;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.drawer-title {
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.drawer-subtitle {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+.dirty-badge {
+  font-size: 10.5px;
+  background: #f59e0b;
+  color: #0f172a;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+.drawer-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 14px 0;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+}
+.drawer-tab {
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+}
+.drawer-tab:hover { color: var(--text); }
+.drawer-tab.active {
+  background: var(--surface);
+  color: var(--primary);
+  border-color: var(--border);
+  margin-bottom: -1px;
+}
+.drawer-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px;
+  min-height: 0;
+}
+.yaml-textarea {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  font-family: ui-monospace, SFMono-Regular, Consolas, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #e2e8f0;
+  tab-size: 2;
+}
+.yaml-textarea:focus { outline: 2px solid #38bdf8; }
+.yaml-error {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+}
+.yaml-status {
+  margin-top: 8px;
+  padding: 7px 10px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.drawer-footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.drawer-actions-left, .drawer-actions-right {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.btn-save {
+  background: var(--success);
+  border-color: var(--success);
+  color: #fff;
+}
+.btn-save:hover { background: #047857; }
+.btn-danger {
+  color: var(--danger);
+  border-color: #fecaca;
+  background: #fff;
+}
+.btn-danger:hover { background: #fef2f2; }
+.drawer-hint {
+  padding: 8px 14px;
+  background: #fffbeb;
+  border-top: 1px solid #fde68a;
+  font-size: 11.5px;
+  color: #78350f;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.hint-cmd {
+  background: #fef3c7;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.hint-cmd:hover { background: #fde68a; }

@@ -19,9 +19,13 @@ data class FlowConfig(
     @JsonProperty("skip_bad_rows") val skipBadRows: Boolean = false,
     /** Optional row filter expression (e.g. "long(quantity) > 0") */
     val filter: String? = null,
-    val csv: CsvConfig,
+    val csv: CsvConfig? = null,
+    val jdbc: JdbcConfig? = null,
     val mapping: Map<String, String>
-)
+) {
+    val transformScript: String?
+        get() = csv?.transformScript ?: jdbc?.transformScript
+}
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class CsvConfig(
@@ -33,6 +37,36 @@ data class CsvConfig(
     // Optional Java transform class relative to flow/ (compiled in-memory via JDK 21 javac)
     @JsonProperty("transform_script") val transformScript: String? = null
 )
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class JdbcConfig(
+    // JDBC connection URL (supports ${env:VAR} interpolation)
+    val url: String,
+    val user: String? = null,
+    val password: String? = null,
+    // Optional explicit JDBC driver class name (auto-discovered via ServiceLoader if omitted)
+    val driver: String? = null,
+    // Optional driver JAR path relative to flow/ (also auto-scans flow/drivers/ and engine/app/drivers/)
+    @JsonProperty("driver_jar") val driverJar: String? = null,
+    // SQL SELECT query streaming rows to map into Solr
+    val query: String,
+    @JsonProperty("fetch_size") val fetchSize: Int = 5000,
+    // Optional Java transform class relative to flow/
+    @JsonProperty("transform_script") val transformScript: String? = null
+)
+
+object EnvInterpolator {
+    private val envRegex = Regex("""\$\{env:([A-Za-z0-9_]+)(?::-(.*?))?}""")
+
+    fun resolve(value: String?): String? {
+        if (value == null) return null
+        return envRegex.replace(value) { m ->
+            val varName = m.groupValues[1]
+            val defaultVal = m.groupValues[2]
+            System.getenv(varName) ?: defaultVal
+        }
+    }
+}
 
 object FlowConfigLoader {
     private val yamlMapper: ObjectMapper = ObjectMapper(YAMLFactory())

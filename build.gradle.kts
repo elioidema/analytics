@@ -138,11 +138,20 @@ val distBundle by tasks.registering {
             into(engineDir)
         }
 
-        // 4. Copy analytics-flow.jar
+        // 4. Copy analytics-flow.jar & create shared JDBC drivers/ folder
         val flowJar = project(":flow").layout.buildDirectory.file("libs/analytics-flow.jar").get().asFile
         copy {
             from(flowJar)
             into(engineDir.resolve("app"))
+        }
+        val driversDir = engineDir.resolve("app/drivers")
+        driversDir.mkdirs()
+        val driversReadme = driversDir.resolve("README.txt")
+        if (!driversReadme.exists()) {
+            driversReadme.writeText(
+                "Drop any vendor JDBC driver JARs here (e.g., postgresql, mysql, mssql, ojdbc, sqlite, duckdb).\n" +
+                "All JARs in engine/app/drivers/ and projects/<name>/flow/drivers/ are loaded automatically by flow.\n"
+            )
         }
 
         // 5. Copy zero-build ESM UI

@@ -18,5 +18,6 @@ PROJECTS_DIR="${ANALYTICS_PROJECTS_DIR:-$ENGINE_DIR/$REL_PROJECTS}"
 mkdir -p "$PROJECTS_DIR"
 export ANALYTICS_PROJECTS_DIR="$(cd "$PROJECTS_DIR" && pwd)"
 export ANALYTICS_SOLR_URL="${ANALYTICS_SOLR_URL:-http://localhost:$PORT/solr}"
+export ANALYTICS_DRIVERS_DIR="$ENGINE_DIR/app/drivers"
 
 exec java -Xmx1g -jar "$ENGINE_DIR/app/analytics-flow.jar" "$@"
