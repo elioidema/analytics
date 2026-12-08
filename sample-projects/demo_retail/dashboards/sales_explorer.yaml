@@ -76,6 +76,16 @@ charts:
     metrics:
       - { id: revenue, expr: "sum(num_revenue)", label: "Revenue", format: currency }
 
+pivots:
+  - id: region_x_channel
+    title: Region × Channel Cross-Tab
+    rows: { field: dim_region, label: "Region", limit: 8 }
+    cols: { field: dim_channel, label: "Channel", limit: 4 }
+    metrics:
+      - { id: revenue,   expr: "sum(num_revenue)", label: "Revenue",   format: currency }
+      - { id: orders,    expr: "count()",          label: "Orders",    format: integer }
+      - { id: avg_price, expr: "avg(num_price)",   label: "Avg Price", format: currency }
+
 records_table:
   page_size: 25
   default_sort: "num_revenue desc"

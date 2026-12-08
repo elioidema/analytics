@@ -4,16 +4,29 @@ function escapeSolrValue(v) {
   return String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-export function createInitialState(dashboard) {
-  return {
+export function createInitialState(dashboard, overrides = null) {
+  const base = {
     q: "",
     filters: {},          // { fieldName: string[] }
     hierFilter: {},       // { fieldName: "1/Electronics/Audio" }
     rangeFilters: {},     // { fieldName: { start, end, label } }
     facetSearch: {},      // { fieldName: "son" }
+    facetLimits: {},      // { fieldName: 30 } ("Show more" overrides)
+    facetSorts: {},       // { fieldName: "metric_desc" | "count_desc" }
     rollup: Boolean(dashboard?.default_rollup?.enabled),
     sort: dashboard?.records_table?.default_sort || "score desc",
     page: 0,
+  };
+  if (!overrides) return base;
+  return {
+    ...base,
+    q: typeof overrides.q === "string" ? overrides.q : base.q,
+    filters: overrides.filters && typeof overrides.filters === "object" ? overrides.filters : base.filters,
+    hierFilter: overrides.hierFilter && typeof overrides.hierFilter === "object" ? overrides.hierFilter : base.hierFilter,
+    rangeFilters: overrides.rangeFilters && typeof overrides.rangeFilters === "object" ? overrides.rangeFilters : base.rangeFilters,
+    rollup: typeof overrides.rollup === "boolean" ? overrides.rollup : base.rollup,
+    sort: typeof overrides.sort === "string" ? overrides.sort : base.sort,
+    page: typeof overrides.page === "number" ? overrides.page : base.page,
   };
 }
 
@@ -66,6 +79,9 @@ export function compileSolrQuery(dashboard, state) {
     const key = `f_${f.field}`;
     const subFacet = f.metric ? { m: f.metric } : undefined;
     const excludeTag = f.multi_select === "OR" || f.type === "range" ? f.field : null;
+    const activeSort = state.facetSorts?.[f.field] || f.sort_by || (f.metric ? "metric_desc" : "count_desc");
+    const sortClause = f.metric && activeSort === "metric_desc" ? "m desc" : "count desc";
+    const limit = state.facetLimits?.[f.field] || f.limit || 15;
 
     if (f.type === "hierarchy") {
       const activePath = state.hierFilter?.[f.field];
@@ -80,9 +96,10 @@ export function compileSolrQuery(dashboard, state) {
         type: "terms",
         field: f.field,
         prefix,
-        limit: f.limit || 20,
+        limit,
+        numBuckets: true,
         mincount: 1,
-        sort: f.metric && f.sort_by === "metric_desc" ? "m desc" : "count desc",
+        sort: sortClause,
       };
       if (subFacet) obj.facet = subFacet;
       facet[key] = obj;
@@ -102,9 +119,10 @@ export function compileSolrQuery(dashboard, state) {
       const obj = {
         type: "terms",
         field: f.field,
-        limit: f.limit || 15,
+        limit,
+        numBuckets: true,
         mincount: 1,
-        sort: f.metric && f.sort_by === "metric_desc" ? "m desc" : "count desc",
+        sort: sortClause,
       };
       if (excludeTag) obj.domain = { excludeTags: excludeTag };
       const searchStr = state.facetSearch?.[f.field]?.trim();
@@ -117,7 +135,7 @@ export function compileSolrQuery(dashboard, state) {
     }
   }
 
-  // 4. Dashboard Charts
+  // 4. Dashboard Charts (respect all active filters unless exclude_self: true)
   for (const ch of dashboard.charts || []) {
     const key = `c_${ch.id}`;
     const subFacet = {};
@@ -149,6 +167,35 @@ export function compileSolrQuery(dashboard, state) {
       }
       facet[key] = obj;
     }
+  }
+
+  // 5. 2D Pivot / Cross-Tab Widgets (Nested Solr JSON Facets)
+  for (const pv of dashboard.pivots || []) {
+    const key = `p_${pv.id}`;
+    const cellMetrics = {};
+    for (const m of pv.metrics || []) {
+      if (m.expr && m.expr !== "count()") cellMetrics[m.id] = m.expr;
+    }
+    const primaryMetricId = (pv.metrics || []).find((m) => m.expr && m.expr !== "count()")?.id;
+    const rowFacet = {
+      type: "terms",
+      field: pv.rows.field,
+      limit: pv.rows.limit || 10,
+      mincount: 1,
+      sort: primaryMetricId ? `${primaryMetricId} desc` : "count desc",
+      facet: {
+        ...cellMetrics,
+        cols: {
+          type: "terms",
+          field: pv.cols.field,
+          limit: pv.cols.limit || 8,
+          mincount: 1,
+          sort: primaryMetricId ? `${primaryMetricId} desc` : "count desc",
+          facet: cellMetrics,
+        },
+      },
+    };
+    facet[key] = rowFacet;
   }
 
   const pageSize = dashboard.records_table?.page_size || 25;
@@ -200,7 +247,6 @@ export function parseSolrResponse(dashboard, raw, derivedMap) {
     const buckets = (rawF.buckets || []).map((b) => {
       let label = String(b.val);
       if (f.type === "hierarchy") {
-        // "2/Electronics/Audio/Headphones" -> "Headphones"
         const parts = label.split("/");
         label = parts[parts.length - 1];
       } else if (f.type === "range") {
@@ -216,7 +262,8 @@ export function parseSolrResponse(dashboard, raw, derivedMap) {
       };
     });
     const maxMetric = buckets.reduce((acc, b) => Math.max(acc, Number(b.metricVal ?? b.count ?? 0)), 0);
-    return { def: f, buckets, maxMetric };
+    const numBuckets = rawF.numBuckets ?? buckets.length;
+    return { def: f, buckets, maxMetric, numBuckets };
   });
 
   // Parse Charts
@@ -233,5 +280,36 @@ export function parseSolrResponse(dashboard, raw, derivedMap) {
     return { def: ch, buckets };
   });
 
-  return { numFound, qTime, docs, kpis, facets, charts };
+  // Parse 2D Pivots
+  const pivots = (dashboard.pivots || []).map((pv) => {
+    const rawP = facetsRaw[`p_${pv.id}`] || {};
+    const rowBuckets = rawP.buckets || [];
+    const colOrder = [];
+    const colSeen = new Set();
+
+    const rows = rowBuckets.map((rb) => {
+      const rowMetrics = {};
+      for (const m of pv.metrics || []) {
+        rowMetrics[m.id] = m.expr === "count()" ? rb.count : (rb[m.id] ?? 0);
+      }
+      const cells = {};
+      for (const cb of rb.cols?.buckets || []) {
+        const colVal = String(cb.val);
+        if (!colSeen.has(colVal)) {
+          colSeen.add(colVal);
+          colOrder.push(colVal);
+        }
+        const cm = {};
+        for (const m of pv.metrics || []) {
+          cm[m.id] = m.expr === "count()" ? cb.count : (cb[m.id] ?? 0);
+        }
+        cells[colVal] = { count: cb.count, metrics: cm };
+      }
+      return { val: String(rb.val), count: rb.count, metrics: rowMetrics, cells };
+    });
+
+    return { def: pv, cols: colOrder, rows };
+  });
+
+  return { numFound, qTime, docs, kpis, facets, charts, pivots };
 }

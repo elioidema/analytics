@@ -1,10 +1,15 @@
-import { html, render, useState, useEffect, useCallback } from "../vendor/htm-preact.mjs";
+import { html, render, useState, useEffect, useCallback, useRef } from "../vendor/htm-preact.mjs";
 import { listProjects, listDashboards, loadDashboard } from "./discovery.js";
+import { readUrlState, writeUrlState } from "./state.js";
 import { createInitialState, compileSolrQuery, parseSolrResponse } from "./solr-compiler.js";
 import { formatValue } from "./metrics.js";
 import { ChartCard } from "./components/ChartCard.js";
+import { PivotCard } from "./components/PivotCard.js";
 
 function App() {
+  const initialUrl = useRef(readUrlState());
+  const pendingUrlNav = useRef(initialUrl.current.nav);
+
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState("");
   const [dashboards, setDashboards] = useState([]);
@@ -12,31 +17,43 @@ function App() {
   const [dashboard, setDashboard] = useState(null);
   const [navState, setNavState] = useState(null);
   const [searchDraft, setSearchDraft] = useState("");
+  const [facetSearchDraft, setFacetSearchDraft] = useState({});
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [roundTripMs, setRoundTripMs] = useState(0);
   const [lastPayload, setLastPayload] = useState(null);
   const [showDiag, setShowDiag] = useState(false);
+  const [selectedDoc, setSelectedDoc] = useState(null);
+  const debounceTimers = useRef({});
 
-  // 1. Discover projects from Solr cores on startup
+  // 1. Discover projects from Solr cores on startup (honoring ?p= from URL)
   useEffect(() => {
     listProjects()
       .then((list) => {
         setProjects(list);
-        if (list.length > 0) setProject(list[0].name);
+        const requested = initialUrl.current.project;
+        const match = list.find((p) => p.name === requested);
+        if (match) setProject(match.name);
+        else if (list.length > 0) setProject(list[0].name);
       })
       .catch((e) => setError(e.message));
   }, []);
 
-  // 2. Discover dashboards whenever project changes
+  // 2. Discover dashboards whenever project changes (honoring ?d= from URL)
   useEffect(() => {
     if (!project) return;
     setError(null);
     listDashboards(project)
       .then((files) => {
         setDashboards(files);
-        setDashFile(files[0] || "");
+        const requested = initialUrl.current.dashFile;
+        if (requested && files.includes(requested)) {
+          setDashFile(requested);
+          initialUrl.current.dashFile = "";
+        } else {
+          setDashFile(files[0] || "");
+        }
       })
       .catch((e) => setError(e.message));
   }, [project]);
@@ -48,16 +65,43 @@ function App() {
     loadDashboard(project, dashFile)
       .then((spec) => {
         setDashboard(spec);
-        const init = createInitialState(spec);
+        const restored = pendingUrlNav.current;
+        pendingUrlNav.current = null;
+        const init = createInitialState(spec, restored);
         setNavState(init);
-        setSearchDraft("");
+        setSearchDraft(init.q || "");
+        setFacetSearchDraft({});
+        writeUrlState(project, dashFile, init, true);
       })
       .catch((e) => setError(e.message));
   }, [project, dashFile]);
 
+  // 3b. Support browser Back / Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = readUrlState();
+      if (parsed.project && parsed.project !== project) {
+        pendingUrlNav.current = parsed.nav;
+        initialUrl.current.dashFile = parsed.dashFile;
+        setProject(parsed.project);
+      } else if (parsed.dashFile && parsed.dashFile !== dashFile) {
+        pendingUrlNav.current = parsed.nav;
+        setDashFile(parsed.dashFile);
+      } else if (dashboard) {
+        const next = createInitialState(dashboard, parsed.nav);
+        setNavState(next);
+        setSearchDraft(next.q || "");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [project, dashFile, dashboard]);
+
   // 4. Execute Solr JSON Facet query whenever dashboard or navState changes
   useEffect(() => {
     if (!project || !dashboard || !navState) return;
+    writeUrlState(project, dashFile, navState, false);
+
     const controller = new AbortController();
     const { solrPayload, derivedMap } = compileSolrQuery(dashboard, navState);
     setLastPayload(solrPayload);
@@ -91,7 +135,7 @@ function App() {
       });
 
     return () => controller.abort();
-  }, [project, dashboard, navState]);
+  }, [project, dashFile, dashboard, navState]);
 
   const toggleTerm = useCallback((field, val) => {
     setNavState((prev) => {
@@ -102,6 +146,19 @@ function App() {
       const nextFilters = { ...prev.filters };
       if (nextVals.length === 0) delete nextFilters[field];
       else nextFilters[field] = nextVals;
+      return { ...prev, filters: nextFilters, page: 0 };
+    });
+  }, []);
+
+  const refinePair = useCallback((rowField, rowVal, colField, colVal) => {
+    setNavState((prev) => {
+      const nextFilters = { ...prev.filters };
+      const addVal = (field, val) => {
+        const cur = nextFilters[field] || [];
+        if (!cur.includes(val)) nextFilters[field] = [...cur, val];
+      };
+      addVal(rowField, rowVal);
+      addVal(colField, colVal);
       return { ...prev, filters: nextFilters, page: 0 };
     });
   }, []);
@@ -140,6 +197,40 @@ function App() {
     }
   }, [toggleTerm, toggleRange]);
 
+  const handleFacetSearchInput = (field, value) => {
+    setFacetSearchDraft((prev) => ({ ...prev, [field]: value }));
+    clearTimeout(debounceTimers.current[field]);
+    debounceTimers.current[field] = setTimeout(() => {
+      setNavState((prev) => ({
+        ...prev,
+        facetSearch: { ...prev.facetSearch, [field]: value },
+      }));
+    }, 200);
+  };
+
+  const expandFacetLimit = (field, currentLimit, step = 15) => {
+    setNavState((prev) => ({
+      ...prev,
+      facetLimits: { ...prev.facetLimits, [field]: currentLimit + step },
+    }));
+  };
+
+  const resetFacetLimit = (field) => {
+    setNavState((prev) => {
+      const next = { ...prev.facetLimits };
+      delete next[field];
+      return { ...prev, facetLimits: next };
+    });
+  };
+
+  const toggleFacetSort = (field, currentSort) => {
+    const nextSort = currentSort === "metric_desc" ? "count_desc" : "metric_desc";
+    setNavState((prev) => ({
+      ...prev,
+      facetSorts: { ...prev.facetSorts, [field]: nextSort },
+    }));
+  };
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     setNavState((prev) => ({ ...prev, q: searchDraft, page: 0 }));
@@ -148,6 +239,7 @@ function App() {
   const clearAll = () => {
     if (!dashboard) return;
     setSearchDraft("");
+    setFacetSearchDraft({});
     setNavState(createInitialState(dashboard));
   };
 
@@ -219,17 +311,33 @@ function App() {
       <div class="workspace ${loading ? "loading-dim" : ""}">
         <!-- Left Guided Navigation Sidebar -->
         <aside class="sidebar">
-          ${(result?.facets || []).map(({ def, buckets, maxMetric }) => {
+          ${(result?.facets || []).map(({ def, buckets, maxMetric, numBuckets }) => {
             const activeHier = navState?.hierFilter?.[def.field];
             const hierCrumbs = activeHier ? activeHier.slice(activeHier.indexOf("/") + 1).split("/") : [];
+            const defaultLimit = def.limit || 15;
+            const currentLimit = navState?.facetLimits?.[def.field] || defaultLimit;
+            const activeSort = navState?.facetSorts?.[def.field] || def.sort_by || (def.metric ? "metric_desc" : "count_desc");
+            const canShowMore = def.type !== "range" && buckets.length < numBuckets;
+            const isExpanded = currentLimit > defaultLimit;
 
             return html`
               <div class="facet-card" key=${def.field}>
                 <div class="facet-header">
                   <span>${def.label}</span>
-                  <span class="facet-badge">
-                    ${def.type === "hierarchy" ? "Hierarchy" : def.multi_select === "OR" ? "Multi-OR" : def.type}
-                  </span>
+                  <div style="display:flex; align-items:center; gap:5px;">
+                    ${def.metric && def.type !== "range" && html`
+                      <button
+                        class="facet-sort-btn"
+                        onClick=${() => toggleFacetSort(def.field, activeSort)}
+                        title="Toggle sort between Metric and Count"
+                      >
+                        ${activeSort === "metric_desc" ? "By $" : "By #"}
+                      </button>
+                    `}
+                    <span class="facet-badge">
+                      ${def.type === "hierarchy" ? "Hierarchy" : def.multi_select === "OR" ? "Multi-OR" : def.type}
+                    </span>
+                  </div>
                 </div>
 
                 ${def.type === "hierarchy" && hierCrumbs.length > 0 && html`
@@ -250,14 +358,8 @@ function App() {
                     class="facet-search"
                     type="text"
                     placeholder="Filter ${def.label.toLowerCase()}..."
-                    value=${navState?.facetSearch?.[def.field] || ""}
-                    onInput=${(e) => {
-                      const v = e.target.value;
-                      setNavState((prev) => ({
-                        ...prev,
-                        facetSearch: { ...prev.facetSearch, [def.field]: v },
-                      }));
-                    }}
+                    value=${facetSearchDraft[def.field] ?? ""}
+                    onInput=${(e) => handleFacetSearchInput(def.field, e.target.value)}
                   />
                 `}
 
@@ -302,6 +404,21 @@ function App() {
                     `;
                   })}
                 </ul>
+
+                ${(canShowMore || isExpanded) && html`
+                  <div class="facet-footer">
+                    ${canShowMore && html`
+                      <button class="facet-more-btn" onClick=${() => expandFacetLimit(def.field, currentLimit, 15)}>
+                        Show more (${numBuckets - buckets.length} left)
+                      </button>
+                    `}
+                    ${isExpanded && html`
+                      <button class="facet-more-btn" onClick=${() => resetFacetLimit(def.field)}>
+                        Show less
+                      </button>
+                    `}
+                  </div>
+                `}
               </div>
             `;
           })}
@@ -375,6 +492,16 @@ function App() {
             </section>
           `}
 
+          <!-- 2D Pivot / Cross-Tab Matrices -->
+          ${(result?.pivots || []).map((pv) => html`
+            <${PivotCard}
+              key=${pv.def.id}
+              pivot=${pv}
+              onCellClick=${refinePair}
+              onSingleRefine=${toggleTerm}
+            />
+          `)}
+
           <!-- Records Table -->
           ${result && dashboard?.records_table && html`
             <section class="card">
@@ -383,7 +510,7 @@ function App() {
                   ${`${navState?.rollup ? "Rolled-Up Entities" : "Matching Records"} (${result.numFound.toLocaleString()})`}
                 </span>
                 <span style="font-size:12px; color:#64748b; font-weight:400;">
-                  Sort: ${navState.sort}
+                  Sort: ${navState.sort} · Click any row to inspect
                 </span>
               </div>
               <div class="table-wrap">
@@ -400,7 +527,7 @@ function App() {
                   </thead>
                   <tbody>
                     ${result.docs.map((doc) => html`
-                      <tr key=${doc.id}>
+                      <tr key=${doc.id} class="row-clickable" onClick=${() => setSelectedDoc(doc)}>
                         ${(dashboard.records_table.columns || []).map((col) => {
                           const rawVal = Array.isArray(doc[col.field]) ? doc[col.field].join(", ") : doc[col.field];
                           const isNumeric = col.format === "currency" || col.format === "integer" || col.format === "number";
@@ -436,6 +563,35 @@ function App() {
           `}
         </main>
       </div>
+
+      <!-- Record Detail Inspector Modal -->
+      ${selectedDoc && html`
+        <div class="modal-backdrop" onClick=${() => setSelectedDoc(null)}>
+          <div class="modal-card" onClick=${(e) => e.stopPropagation()}>
+            <div class="card-header">
+              <span>Record Inspector — ${selectedDoc.id}</span>
+              <button class="btn" onClick=${() => setSelectedDoc(null)}>Close</button>
+            </div>
+            <div class="modal-body">
+              <table class="inspector-table">
+                <tbody>
+                  ${Object.entries(selectedDoc)
+                    .filter(([k]) => k !== "_version_")
+                    .sort(([a], [b]) => a.localeCompare(b))
+                    .map(([k, v]) => html`
+                      <tr key=${k}>
+                        <td class="inspector-key">${k}</td>
+                        <td class="inspector-val">
+                          ${Array.isArray(v) ? v.join("  |  ") : String(v)}
+                        </td>
+                      </tr>
+                    `)}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `}
     </div>
   `;
 }

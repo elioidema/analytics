@@ -179,5 +179,7 @@ val distZip by tasks.registering(Zip::class) {
     from(layout.buildDirectory.dir("dist")) {
         exclude("analytics-suite/engine/runtime/pids/**")
         exclude("analytics-suite/engine/solr/server/logs/**")
+        exclude("analytics-suite/projects/*/data/index/**")
+        exclude("analytics-suite/projects/*/flow/sources/*.csv")
     }
 }

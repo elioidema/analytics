@@ -67,3 +67,8 @@ Open **http://localhost:8080/** for the Analytics Explorer UI (and **http://loca
 - **Pre-Compiled Mapping Expressions**: `${col}`, `double()`, `long()`, `bool()`, `isoDate()`, `hierarchy()`, `split()`, `lower()`, `upper()`, `trim()`, `coalesce()`, `concat()`, `replace()`, `round()`, `abs()`, and precedence-aware arithmetic (`+`, `-`, `*`, `/`)
 - **Row Filtering & Resilience**: `filter: "long(qty) > 0 && double(price) >= 10"`, `skip_bad_rows: true`, `optimize_segments: 4`
 - **Custom Transform Hook**: Optional `transform_script: "MyTransform.java"` implementing `com.analytics.flow.RowTransform` (compiled in-memory via host JDK 21 `javac`, zero extra dependencies, native JIT speed)
+
+### Declarative Dashboards (`dashboards/*.yaml|json`)
+- **Guided Navigation**: Multi-select OR/AND facets, depth-encoded hierarchies, numeric/date ranges, per-facet metric vs. count sorting, debounced facet value search, and "Show more" pagination
+- **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios), interactive click-to-filter Apache ECharts (`line`, `bar`), **2D Pivot/Cross-Tab heatmap matrices** (`pivots:`), dynamic SKU/entity **Rollups**, Record Detail Inspector modal, and **URL-synced bookmarkable navigation state** (Back/Forward friendly)
+- **Optional Read-Only Security**: See `engine/runtime/security.json.example` for restricting shared-network browser access to read-only `/query` while requiring admin auth for `/update`

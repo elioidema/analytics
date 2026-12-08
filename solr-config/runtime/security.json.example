@@ -1,0 +1,24 @@
+{
+  "_comment": "Optional read-only browser security template. Rename to security.json in engine/runtime/ and replace the bcrypt/SHA-256 admin credential to allow anonymous read-only /query + core listing while requiring auth for /update and admin mutations.",
+  "authentication": {
+    "blockUnknown": false,
+    "class": "solr.BasicAuthPlugin",
+    "credentials": {
+      "admin": "IV0EHq1OnNrj6gvRCwvFwTrZ1+z1oBbnQdiVC3otuq0= Ndd7LKvVBAaZIF0QAVi1ekCfAJXr1GGfLtRUXhgrF8c="
+    }
+  },
+  "authorization": {
+    "class": "solr.RuleBasedAuthorizationPlugin",
+    "permissions": [
+      { "name": "read",          "role": null },
+      { "name": "core-status",   "path": "/admin/cores", "params": { "action": ["STATUS"] }, "role": null },
+      { "name": "update",        "role": "admin" },
+      { "name": "core-admin-edit", "role": "admin" },
+      { "name": "security-edit", "role": "admin" },
+      { "name": "all",           "role": "admin" }
+    ],
+    "user-role": {
+      "admin": "admin"
+    }
+  }
+}
