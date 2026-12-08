@@ -16,6 +16,7 @@ import { YamlEditorDrawer } from "./components/YamlEditorDrawer.js";
 function App() {
   const initialUrl = useRef(readUrlState());
   const pendingUrlNav = useRef(initialUrl.current.nav);
+  const initialYamlParam = useRef(new URLSearchParams(window.location.search).get("yaml"));
 
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState("");
@@ -110,6 +111,23 @@ function App() {
           setLocalBookmarks([]);
         }
         writeUrlState(project, dashFile, init, true);
+        // Optional deep-link (?yaml=dashboard | ?yaml=flow | ?yaml=charts:1)
+        const yamlParam = initialYamlParam.current;
+        initialYamlParam.current = null;
+        if (yamlParam === "dashboard") {
+          setEditorTarget({ mode: "dashboard", title: `Full Dashboard (${dashFile})` });
+        } else if (yamlParam === "flow") {
+          setEditorTarget({ mode: "flow", title: "Dataset Mapping (flow.yaml)" });
+        } else if (yamlParam && yamlParam.includes(":")) {
+          const [sec, idxStr] = yamlParam.split(":");
+          const idx = parseInt(idxStr, 10);
+          const item = spec?.[sec]?.[idx];
+          if (item) {
+            const kind = sec.replace(/s$/, "");
+            const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+            setEditorTarget({ mode: "component", section: sec, index: idx, title: `${label}: ${item.title || item.label || item.field}` });
+          }
+        }
       })
       .catch((e) => setError(e.message));
   }, [project, dashFile]);
@@ -467,7 +485,7 @@ function App() {
     <div>
       <header class="topbar">
         <div class="brand">
-          <span class="brand-dot"></span>
+          <img class="brand-logo" src="favicon.svg" alt="FacetDash" />
           <span>FacetDash</span>
         </div>
 
