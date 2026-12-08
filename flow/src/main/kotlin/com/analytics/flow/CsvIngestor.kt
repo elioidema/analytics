@@ -2,12 +2,16 @@ package com.analytics.flow
 
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonGenerator
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import de.siegmar.fastcsv.reader.CsvReader
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.ZoneOffset
@@ -23,7 +27,7 @@ object CsvFileResolver {
         val hasGlob = pattern.contains('*') || pattern.contains('?') || pattern.contains('[')
         if (!hasGlob) {
             val single = flowDir.resolve(pattern).normalize()
-            require(Files.exists(single)) { "CSV file not found: $single" }
+            require(Files.exists(single)) { "Source file not found: $single" }
             return listOf(single)
         }
 
@@ -36,7 +40,7 @@ object CsvFileResolver {
             flowDir.normalize()
         }
         val globTail = if (lastSlashBeforeWild >= 0) normalized.substring(lastSlashBeforeWild + 1) else normalized
-        require(Files.exists(baseDir)) { "CSV source directory not found: $baseDir" }
+        require(Files.exists(baseDir)) { "Source directory not found: $baseDir" }
 
         val matcher = FileSystems.getDefault().getPathMatcher("glob:$globTail")
         val matched = Files.walk(baseDir).use { stream ->
@@ -49,24 +53,22 @@ object CsvFileResolver {
                 .sorted()
                 .toList()
         }
-        require(matched.isNotEmpty()) { "No CSV files matched pattern '$pattern' under $baseDir" }
+        require(matched.isNotEmpty()) { "No source files matched pattern '$pattern' under $baseDir" }
         return matched
     }
 }
 
 /**
- * Unified high-throughput streaming ingestor supporting BOTH:
+ * Unified high-throughput streaming ingestor supporting:
  *   - CSV files / globs (FastCSV)
- *   - SQL databases via JDBC (ResultSet cursor streaming + dynamic vendor driver JARs)
- *
- * Both sources share the exact same pre-compiled ExpressionCompiler, row filtering,
- * in-memory compiled RowTransform hook, multi-threaded JSON batching, and zero-downtime
- * atomic core SWAP (slot_a <-> slot_b).
+ *   - JSONL / NDJSON files / globs (Jackson streaming, supports dot-notation nested fields)
+ *   - SQL databases via JDBC (ResultSet cursor streaming + incremental watermark sync + dynamic vendor JARs)
  */
 class CsvIngestor(
     private val solr: SolrHttpClient
 ) {
     private val jsonFactory = JsonFactory()
+    private val jsonMapper = ObjectMapper()
 
     data class IngestResult(
         val totalRows: Long,
@@ -76,7 +78,8 @@ class CsvIngestor(
         val swapped: Boolean,
         val streamSeconds: Double,
         val commitSeconds: Double,
-        val totalSeconds: Double
+        val totalSeconds: Double,
+        val newWatermark: String? = null
     )
 
     private class RowStreamStats {
@@ -85,6 +88,7 @@ class CsvIngestor(
         var badRows: Long = 0L
         var lastLogRows: Long = 0L
         var inBatch: Int = 0
+        var maxWatermark: String? = null
     }
 
     fun run(projectName: String, projectDir: Path): IngestResult {
@@ -94,8 +98,8 @@ class CsvIngestor(
         require(Files.exists(configFile)) { "Missing flow config: $configFile" }
 
         val config = FlowConfigLoader.load(configFile)
-        require((config.csv != null) xor (config.jdbc != null)) {
-            "flow.yaml must define exactly one source block: either 'csv:' or 'jdbc:'"
+        require(config.activeSourceCount() == 1) {
+            "flow.yaml must define exactly one source block: 'csv:', 'jsonl:', or 'jdbc:'"
         }
 
         val rowTransform: RowTransform? = config.transformScript?.let { scriptRel ->
@@ -105,30 +109,56 @@ class CsvIngestor(
         }
 
         val csvFiles = config.csv?.let { CsvFileResolver.resolve(flowDir, it.file) } ?: emptyList()
+        val jsonlFiles = config.jsonl?.let { CsvFileResolver.resolve(flowDir, it.file) } ?: emptyList()
 
-        if (config.csv != null) {
-            val totalBytes = csvFiles.sumOf { Files.size(it) }
-            println("== Running CSV flow for project '$projectName' ==")
-            println(
-                String.format(
-                    Locale.US,
-                    "   Files: %d (%.1f MB total) | Mode: %s | Batch: %d | Threads: %d",
-                    csvFiles.size, totalBytes / 1_048_576.0, config.mode, config.batchSize, config.threads
+        // Read incremental watermark if configured on JDBC
+        val watermarkFile = dataDir.resolve(".watermark")
+        val mode = config.mode.lowercase()
+        val activeWatermark: String? = config.jdbc?.watermarkColumn?.let {
+            if (mode == "upsert" && Files.exists(watermarkFile)) {
+                Files.readString(watermarkFile, StandardCharsets.UTF_8).trim().ifEmpty { config.jdbc.watermarkInitial }
+            } else {
+                config.jdbc.watermarkInitial
+            }
+        }
+
+        when {
+            config.csv != null -> {
+                val totalBytes = csvFiles.sumOf { Files.size(it) }
+                println("== Running CSV flow for project '$projectName' ==")
+                println(
+                    String.format(
+                        Locale.US,
+                        "   Files: %d (%.1f MB total) | Mode: %s | Batch: %d | Threads: %d",
+                        csvFiles.size, totalBytes / 1_048_576.0, config.mode, config.batchSize, config.threads
+                    )
                 )
-            )
-        } else if (config.jdbc != null) {
-            println("== Running JDBC SQL flow for project '$projectName' ==")
-            println(
-                String.format(
-                    Locale.US,
-                    "   URL: %s | FetchSize: %d | Mode: %s | Batch: %d | Threads: %d",
-                    EnvInterpolator.resolve(config.jdbc.url), config.jdbc.fetchSize, config.mode, config.batchSize, config.threads
+            }
+            config.jsonl != null -> {
+                val totalBytes = jsonlFiles.sumOf { Files.size(it) }
+                println("== Running JSONL flow for project '$projectName' ==")
+                println(
+                    String.format(
+                        Locale.US,
+                        "   Files: %d (%.1f MB total) | Mode: %s | Batch: %d | Threads: %d",
+                        jsonlFiles.size, totalBytes / 1_048_576.0, config.mode, config.batchSize, config.threads
+                    )
                 )
-            )
+            }
+            config.jdbc != null -> {
+                println("== Running JDBC SQL flow for project '$projectName' ==")
+                val wmInfo = if (config.jdbc.watermarkColumn != null) " | Watermark(${config.jdbc.watermarkColumn})>$activeWatermark" else ""
+                println(
+                    String.format(
+                        Locale.US,
+                        "   URL: %s | FetchSize: %d | Mode: %s%s",
+                        EnvInterpolator.resolve(config.jdbc.url), config.jdbc.fetchSize, config.mode, wmInfo
+                    )
+                )
+            }
         }
 
         // Determine target core (supports zero-downtime slot_a <-> slot_b atomic SWAP)
-        val mode = config.mode.lowercase()
         val existingInfo = solr.getCoreInfo(projectName)
         var targetCore = projectName
         var stagingCore: String? = null
@@ -276,12 +306,19 @@ class CsvIngestor(
 
         val sourcesProcessed: Int
         try {
-            if (config.csv != null) {
-                sourcesProcessed = csvFiles.size
-                streamCsvSources(config, config.csv, csvFiles, rowTransform != null, ::emitRow)
-            } else {
-                sourcesProcessed = 1
-                streamJdbcSource(flowDir, config, config.jdbc!!, rowTransform != null, ::emitRow)
+            when {
+                config.csv != null -> {
+                    sourcesProcessed = csvFiles.size
+                    streamCsvSources(config, config.csv, csvFiles, rowTransform != null, ::emitRow)
+                }
+                config.jsonl != null -> {
+                    sourcesProcessed = jsonlFiles.size
+                    streamJsonlSources(config, config.jsonl, jsonlFiles, rowTransform != null, stats, ::emitRow)
+                }
+                else -> {
+                    sourcesProcessed = 1
+                    streamJdbcSource(flowDir, config, config.jdbc!!, activeWatermark, rowTransform != null, stats, ::emitRow)
+                }
             }
 
             if (stats.inBatch > 0) {
@@ -327,6 +364,13 @@ class CsvIngestor(
             println("done!")
         }
 
+        // Persist updated incremental watermark ONLY after commit/swap succeeds
+        val savedWatermark = stats.maxWatermark?.also { wm ->
+            Files.createDirectories(dataDir)
+            Files.writeString(watermarkFile, wm, StandardCharsets.UTF_8)
+            println("   Updated watermark (${config.jdbc?.watermarkColumn}) -> $wm")
+        }
+
         val totalSec = (System.nanoTime() - startNs) / 1_000_000_000.0
         val rate = if (totalSec > 0) stats.indexedRows / totalSec else 0.0
         println(
@@ -336,7 +380,10 @@ class CsvIngestor(
                 stats.indexedRows, stats.filteredRows, stats.badRows, totalSec, rate, streamSec, commitSec
             )
         )
-        return IngestResult(stats.indexedRows, stats.filteredRows, stats.badRows, sourcesProcessed, swapped, streamSec, commitSec, totalSec)
+        return IngestResult(
+            stats.indexedRows, stats.filteredRows, stats.badRows, sourcesProcessed,
+            swapped, streamSec, commitSec, totalSec, savedWatermark
+        )
     }
 
     private fun streamCsvSources(
@@ -393,33 +440,129 @@ class CsvIngestor(
         }
     }
 
+    private fun streamJsonlSources(
+        config: FlowConfig,
+        jsonlCfg: JsonlConfig,
+        jsonlFiles: List<Path>,
+        hasTransform: Boolean,
+        stats: RowStreamStats,
+        emitRow: (String, Array<String>, List<String>, List<(Array<String>) -> Any?>, ((Array<String>) -> Boolean)?, LinkedHashMap<String, Any?>?) -> Unit
+    ) {
+        val charset = Charset.forName(jsonlCfg.charset)
+        // Extract all referenced JSON key paths from mapping + filter once
+        val keyList = extractReferencedKeys(config)
+        val headerIndex = HashMap<String, Int>(keyList.size * 2)
+        keyList.forEachIndexed { idx, key -> headerIndex[key] = idx }
+        val (fieldNames, evaluators, filterFn) = compileMappings(config, headerIndex)
+        val rowBuffer = Array(keyList.size) { "" }
+        val docMap = if (hasTransform) LinkedHashMap<String, Any?>(fieldNames.size * 2) else null
+
+        for (file in jsonlFiles) {
+            Files.newBufferedReader(file, charset).use { reader ->
+                var lineNum = 0L
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    lineNum++
+                    if (line.isBlank()) continue
+                    try {
+                        val root = jsonMapper.readTree(line)
+                        for (i in keyList.indices) {
+                            rowBuffer[i] = resolveJsonPath(root, keyList[i])
+                        }
+                        emitRow("${file.fileName}:$lineNum", rowBuffer, fieldNames, evaluators, filterFn, docMap)
+                    } catch (ex: Exception) {
+                        if (!config.skipBadRows) throw RuntimeException("Invalid JSON at ${file.fileName}:$lineNum: ${ex.message}", ex)
+                        stats.badRows++
+                        if (stats.badRows <= 5) {
+                            System.err.println("   [WARN] Skipped bad JSON line ${file.fileName}:$lineNum: ${ex.message}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun extractReferencedKeys(config: FlowConfig): List<String> {
+        val keys = linkedSetOf<String>()
+        val varRegex = Regex("""\$\{([^}]+)}""")
+        val fnArgRegex = Regex("""(?:double|long|int|bool|lower|upper|trim|coalesce|concat|replace|hierarchy|split|isoDate)\(([^)]+)\)""", RegexOption.IGNORE_CASE)
+
+        fun scan(expr: String) {
+            for (m in varRegex.findAll(expr)) keys.add(m.groupValues[1].trim())
+            for (m in fnArgRegex.findAll(expr)) {
+                for (rawArg in m.groupValues[1].split(',')) {
+                    val a = rawArg.trim()
+                    if (a.isEmpty() || a.startsWith("'") || a.startsWith("\"") || a.toDoubleOrNull() != null) continue
+                    val clean = a.removePrefix("\${").removeSuffix("}")
+                    if (!clean.contains('(')) keys.add(clean)
+                }
+            }
+        }
+
+        config.mapping.values.forEach(::scan)
+        config.filter?.let(::scan)
+        return keys.toList()
+    }
+
+    private fun resolveJsonPath(root: JsonNode, dotPath: String): String {
+        var cur: JsonNode? = root
+        for (part in dotPath.split('.')) {
+            cur = cur?.get(part) ?: return ""
+        }
+        if (cur == null || cur.isNull || cur.isMissingNode) return ""
+        return if (cur.isValueNode) cur.asText() else cur.toString()
+    }
+
     private fun streamJdbcSource(
         flowDir: Path,
         config: FlowConfig,
         jdbcCfg: JdbcConfig,
+        activeWatermark: String?,
         hasTransform: Boolean,
+        stats: RowStreamStats,
         emitRow: (String, Array<String>, List<String>, List<(Array<String>) -> Any?>, ((Array<String>) -> Boolean)?, LinkedHashMap<String, Any?>?) -> Unit
     ) {
         JdbcDriverLoader.openConnection(flowDir, jdbcCfg).use { opened ->
             val conn = opened.connection
-            // Cursor-based streaming requires autoCommit=false on PostgreSQL and several other JDBC drivers
             runCatching { conn.autoCommit = false }
             runCatching { conn.isReadOnly = true }
 
-            conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).use { stmt ->
+            val hasWatermarkParam = activeWatermark != null && jdbcCfg.query.contains(":watermark")
+            val sqlToRun = if (hasWatermarkParam) jdbcCfg.query.replace(":watermark", "?") else jdbcCfg.query
+
+            val stmt: PreparedStatement = conn.prepareStatement(
+                sqlToRun,
+                ResultSet.TYPE_FORWARD_ONLY,
+                ResultSet.CONCUR_READ_ONLY
+            )
+            stmt.use { ps ->
                 if (jdbcCfg.fetchSize > 0) {
-                    runCatching { stmt.fetchSize = jdbcCfg.fetchSize }
+                    runCatching { ps.fetchSize = jdbcCfg.fetchSize }
                 }
-                stmt.executeQuery(jdbcCfg.query).use { rs ->
+                if (hasWatermarkParam && activeWatermark != null) {
+                    // Bind numeric watermark as Long/Double when possible, otherwise String/Timestamp-compatible string
+                    val asLong = activeWatermark.toLongOrNull()
+                    if (asLong != null) {
+                        ps.setLong(1, asLong)
+                    } else {
+                        ps.setString(1, activeWatermark)
+                    }
+                }
+
+                ps.executeQuery().use { rs ->
                     val meta = rs.metaData
                     val colCount = meta.columnCount
                     val headerIndex = HashMap<String, Int>(colCount * 4)
                     for (c in 1..colCount) {
                         val label = meta.getColumnLabel(c).trim()
                         headerIndex[label] = c - 1
-                        // Also register lowercase alias so case-insensitive SQL engines (H2/Oracle/Postgres) match seamlessly
                         headerIndex.putIfAbsent(label.lowercase(), c - 1)
                         headerIndex.putIfAbsent((c - 1).toString(), c - 1)
+                    }
+
+                    val wmColIdx: Int? = jdbcCfg.watermarkColumn?.let { wmCol ->
+                        headerIndex[wmCol] ?: headerIndex[wmCol.lowercase()]
+                            ?: error("jdbc.watermark_column '$wmCol' not found in SQL result columns: ${headerIndex.keys}")
                     }
 
                     val (fieldNames, evaluators, filterFn) = compileMappings(config, headerIndex)
@@ -430,11 +573,27 @@ class CsvIngestor(
                         for (c in 1..colCount) {
                             rowBuffer[c - 1] = jdbcValueToString(rs.getObject(c))
                         }
+                        if (wmColIdx != null) {
+                            val wmVal = rowBuffer[wmColIdx]
+                            if (wmVal.isNotEmpty()) {
+                                stats.maxWatermark = pickMaxWatermark(stats.maxWatermark, wmVal)
+                            }
+                        }
                         emitRow("jdbc", rowBuffer, fieldNames, evaluators, filterFn, docMap)
                     }
                 }
             }
         }
+    }
+
+    private fun pickMaxWatermark(current: String?, candidate: String): String {
+        if (current == null) return candidate
+        val curLong = current.toLongOrNull()
+        val candLong = candidate.toLongOrNull()
+        if (curLong != null && candLong != null) {
+            return if (candLong >= curLong) candidate else current
+        }
+        return if (candidate >= current) candidate else current
     }
 
     private fun jdbcValueToString(value: Any?): String = when (value) {

@@ -20,11 +20,14 @@ data class FlowConfig(
     /** Optional row filter expression (e.g. "long(quantity) > 0") */
     val filter: String? = null,
     val csv: CsvConfig? = null,
+    val jsonl: JsonlConfig? = null,
     val jdbc: JdbcConfig? = null,
     val mapping: Map<String, String>
 ) {
     val transformScript: String?
-        get() = csv?.transformScript ?: jdbc?.transformScript
+        get() = csv?.transformScript ?: jsonl?.transformScript ?: jdbc?.transformScript
+
+    fun activeSourceCount(): Int = listOfNotNull(csv, jsonl, jdbc).size
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -39,6 +42,14 @@ data class CsvConfig(
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
+data class JsonlConfig(
+    // Single JSONL/NDJSON file path or glob pattern relative to flow/ (e.g. "sources/events_*.jsonl")
+    val file: String,
+    val charset: String = "UTF-8",
+    @JsonProperty("transform_script") val transformScript: String? = null
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class JdbcConfig(
     // JDBC connection URL (supports ${env:VAR} interpolation)
     val url: String,
@@ -48,9 +59,12 @@ data class JdbcConfig(
     val driver: String? = null,
     // Optional driver JAR path relative to flow/ (also auto-scans flow/drivers/ and engine/app/drivers/)
     @JsonProperty("driver_jar") val driverJar: String? = null,
-    // SQL SELECT query streaming rows to map into Solr
+    // SQL SELECT query (supports :watermark placeholder when watermark_column is configured)
     val query: String,
     @JsonProperty("fetch_size") val fetchSize: Int = 5000,
+    // Optional incremental sync watermark column (stored in <project>/data/.watermark after commit)
+    @JsonProperty("watermark_column") val watermarkColumn: String? = null,
+    @JsonProperty("watermark_initial") val watermarkInitial: String = "0",
     // Optional Java transform class relative to flow/
     @JsonProperty("transform_script") val transformScript: String? = null
 )

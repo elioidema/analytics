@@ -54,8 +54,19 @@ object ProjectValidator {
                 } else if (!cfg.mapping.containsKey("id")) {
                     errors.add("flow.yaml 'mapping' is missing required unique key field 'id'.")
                 }
-                if ((cfg.csv == null) == (cfg.jdbc == null)) {
-                    errors.add("flow.yaml must specify exactly one source block: either 'csv:' or 'jdbc:'.")
+                if (cfg.activeSourceCount() != 1) {
+                    errors.add("flow.yaml must specify exactly one source block: 'csv:', 'jsonl:', or 'jdbc:'.")
+                }
+
+                // Validate JSONL source if configured
+                cfg.jsonl?.let { jsonlCfg ->
+                    val files = try {
+                        CsvFileResolver.resolve(flowDir, jsonlCfg.file)
+                    } catch (e: Exception) {
+                        warnings.add("JSONL check skipped: ${e.message}")
+                        emptyList()
+                    }
+                    csvCount = files.size
                 }
 
                 // Validate CSV source if configured

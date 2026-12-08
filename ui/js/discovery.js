@@ -68,3 +68,23 @@ export async function loadFlowYaml(project) {
   }
   return await resp.text();
 }
+
+export async function listSchemaFields(project) {
+  const resp = await fetch(`/solr/${encodeURIComponent(project)}/admin/luke?numTerms=0&wt=json`, { cache: "no-store" });
+  if (!resp.ok) return [];
+  const data = await resp.json();
+  const fieldsObj = data.fields || {};
+  return Object.entries(fieldsObj)
+    .filter(([name]) => !name.startsWith("_"))
+    .map(([name, info]) => {
+      let group = "other";
+      if (name.startsWith("dim_")) group = "dim";
+      else if (name.startsWith("hier_")) group = "hier";
+      else if (name.startsWith("num_") || name.startsWith("int_")) group = "num";
+      else if (name.startsWith("dt_")) group = "date";
+      else if (name.startsWith("txt_")) group = "text";
+      else if (name === "rollup_id" || name === "id") group = "key";
+      return { name, type: info?.type || "string", group };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}

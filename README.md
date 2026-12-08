@@ -123,9 +123,9 @@ Add as many `.yaml` or `.json` files to `dashboards/` as you like — they hot-r
 ![Brand Deep Dive — SKU Rollup, Donut Chart, Horizontal Bar, and 2D Heatmap Matrix](docs/images/brand-deep-dive.png)
 
 **Built-in Explorer Capabilities:**
-- **Guided Navigation**: Multi-select OR/AND facets, collapsible hierarchies, range bands, inline metric bars, `By $`/`By #` sorting, facet search, and `"Show more"`.
-- **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios), click-to-filter charts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`), and **2D Pivot Cross-Tab heatmaps** with metric switchers.
-- **Live YAML Editor**: Click **`YAML`** on any component (KPIs, facet, chart, pivot, or table), **`Dashboard YAML`**, or **`Dataset YAML`** (`flow.yaml`) to edit live with syntax validation, **Download YAML**, or **Save to File** directly to disk (Chrome/Edge).
+- **Guided Navigation**: Multi-select OR/AND facets, collapsible hierarchies, custom Min/Max numeric & From/To date range pickers, inline metric bars, `By $`/`By #` sorting, facet search, `"Show more"`, and one-click **Quick View presets & local bookmarks**.
+- **Analytics & Visuals**: KPI strip (`count`, `sum`, `avg`, `min`, `max`, `percentile`, `hll`, derived ratios, plus automatic **`% of total`** share badges when filtered), click-to-filter charts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`, **`stacked_bar`**, **`stacked_area`**), and **2D Pivot Cross-Tab heatmaps** with metric switchers.
+- **Live YAML Editor**: Click **`YAML`** on any component (KPIs, facet, chart, pivot, or table), **`Dashboard YAML`**, or **`Dataset YAML`** (`flow.yaml`) to edit live — includes a clickable **Indexed Fields** schema picker, **`+ Facet` / `+ Chart` / `+ Pivot`** templates, syntax validation, **Download YAML**, and **Save to File** directly to disk (Chrome/Edge).
 - **Search & Export**: Autocomplete typeahead, YAML synonym curation (`curation.synonyms`), `<mark>` search highlighting, Record Inspector modal, URL-synced bookmarkable views, and **one-click CSV export**.
 
 ---
@@ -181,6 +181,8 @@ mapping:
   dt_order_date: "isoDate(order_date, 'yyyy-MM-dd')"
 ```
 
+- **Incremental JDBC Watermark Sync**: Set `jdbc.watermark_column: "updated_at"` and `WHERE updated_at > :watermark` with `mode: upsert` — the latest watermark is persisted automatically in `data/.watermark` after each commit.
+- **Streaming JSONL / NDJSON**: Use `jsonl: { file: "sources/*.jsonl" }` with dot-notation nested paths (e.g. `${item.brand}`).
 - **Zero-downtime updates**: `mode: swap` builds the new index in an inactive slot (`data/slot_a` ↔ `data/slot_b`) and atomically flips it via Solr CoreAdmin `SWAP`.
 - **Expressions**: `${col}`, `double()`, `long()`, `bool()`, `isoDate()`, `hierarchy()`, `split()`, `lower()`, `upper()`, `trim()`, `coalesce()`, `concat()`, `replace()`, `round()`, `abs()`, arithmetic (`+ - * /`), and headerless column indices (`${0}`).
 - **Filtering & resilience**: `filter: "long(qty) > 0 && double(price) >= 10"`, `skip_bad_rows: true`, `optimize_segments: 4`, `${env:VAR:-default}` interpolation.

@@ -24,7 +24,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
     const inst = instanceRef.current;
     if (!inst) return;
 
-    const { def, buckets } = chart;
+    const { def, buckets, stackSeries } = chart;
     const primaryMetric = def.metrics?.[0] || { id: "count", format: "number", label: "Count" };
     let option;
 
@@ -84,6 +84,42 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
             itemStyle: { color: "#2563eb", borderRadius: [0, 4, 4, 0] },
           },
         ],
+      };
+    } else if ((def.type === "stacked_bar" || def.type === "stacked_area") && stackSeries?.length > 0) {
+      const isArea = def.type === "stacked_area";
+      option = {
+        animationDuration: 220,
+        color: PALETTE,
+        tooltip: {
+          trigger: "axis",
+          axisPointer: { type: isArea ? "line" : "shadow" },
+          valueFormatter: (val) => formatValue(val, primaryMetric.format),
+        },
+        legend: { bottom: 0, textStyle: { fontSize: 11 } },
+        grid: { left: 64, right: 18, top: 18, bottom: 42 },
+        xAxis: {
+          type: "category",
+          data: buckets.map((b) => b.label),
+          axisLabel: { fontSize: 11, color: "#475569" },
+        },
+        yAxis: {
+          type: "value",
+          axisLabel: {
+            fontSize: 11,
+            color: "#64748b",
+            formatter: (v) => formatValue(v, primaryMetric.format),
+          },
+          splitLine: { lineStyle: { color: "#f1f5f9" } },
+        },
+        series: stackSeries.map((sName) => ({
+          name: sName,
+          type: isArea ? "line" : "bar",
+          stack: "total",
+          smooth: isArea,
+          areaStyle: isArea ? { opacity: 0.72 } : undefined,
+          emphasis: { focus: "series" },
+          data: buckets.map((b) => b.stackValues?.[sName] ?? 0),
+        })),
       };
     } else {
       const labels = buckets.map((b) => b.label);
@@ -149,7 +185,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
     inst.on("click", (params) => {
       const idx = def.type === "horizontal_bar" ? buckets.length - 1 - params.dataIndex : params.dataIndex;
       const bucket = buckets[idx];
-      if (bucket && onBucketClick) onBucketClick(def, bucket);
+      if (bucket && onBucketClick) onBucketClick(def, bucket, params.seriesName);
     });
   }, [chart, onBucketClick]);
 

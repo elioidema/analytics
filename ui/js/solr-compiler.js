@@ -4,10 +4,6 @@ function escapeSolrValue(v) {
   return String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-/**
- * Expands declarative dashboard synonyms (e.g. { anc: "noise cancelling" })
- * into Solr edismax OR clauses without requiring a Solr schema reload.
- */
 function expandSynonyms(rawQuery, synonyms) {
   if (!rawQuery || !synonyms || typeof synonyms !== "object") return rawQuery;
   const entries = Object.entries(synonyms);
@@ -31,9 +27,9 @@ export function createInitialState(dashboard, overrides = null) {
     q: "",
     filters: {},          // { fieldName: string[] }
     hierFilter: {},       // { fieldName: "1/Electronics/Audio" }
-    rangeFilters: {},     // { fieldName: { start, end, label } }
+    rangeFilters: {},     // { fieldName: { start, end, label, inclusive? } }
     facetSearch: {},      // { fieldName: "son" }
-    facetLimits: {},      // { fieldName: 30 } ("Show more" overrides)
+    facetLimits: {},      // { fieldName: 30 }
     facetSorts: {},       // { fieldName: "metric_desc" | "count_desc" }
     rollup: Boolean(dashboard?.default_rollup?.enabled),
     sort: dashboard?.records_table?.default_sort || "score desc",
@@ -55,7 +51,6 @@ export function createInitialState(dashboard, overrides = null) {
 function buildFilterQueries(dashboard, state) {
   const fq = [];
 
-  // Optional dashboard-level default filters (hidden from breadcrumbs)
   for (const df of dashboard.curation?.default_filters || []) {
     if (df) fq.push(df);
   }
@@ -75,7 +70,10 @@ function buildFilterQueries(dashboard, state) {
 
   for (const [field, range] of Object.entries(state.rangeFilters || {})) {
     if (!range) continue;
-    fq.push(`{!tag=${field}}${field}:[${range.start} TO ${range.end}}`);
+    const startBound = range.start !== "" && range.start !== null && range.start !== undefined ? range.start : "*";
+    const endBound = range.end !== "" && range.end !== null && range.end !== undefined ? range.end : "*";
+    const closeBracket = range.inclusive || endBound === "*" ? "]" : "}";
+    fq.push(`{!tag=${field}}${field}:[${startBound} TO ${endBound}${closeBracket}`);
   }
 
   if (state.rollup && dashboard.default_rollup?.field) {
@@ -87,15 +85,30 @@ function buildFilterQueries(dashboard, state) {
   return fq;
 }
 
+export function hasActiveNavigationFilters(state) {
+  if (!state) return false;
+  return (
+    Boolean(state.q && state.q.trim()) ||
+    Object.keys(state.filters || {}).length > 0 ||
+    Object.keys(state.hierFilter || {}).length > 0 ||
+    Object.keys(state.rangeFilters || {}).length > 0
+  );
+}
+
 export function compileSolrQuery(dashboard, state) {
   const fq = buildFilterQueries(dashboard, state);
   const facet = {};
   const derivedMap = {};
+  const isFiltered = hasActiveNavigationFilters(state);
 
-  // 2. Global KPIs
+  // 2. Global KPIs + optional unfiltered baseline for "% of total" share badges
+  const baselineFacets = {};
   for (const kpi of dashboard.kpis || []) {
     if (kpi.expr && kpi.expr !== "count()") {
       facet[`kpi_${kpi.id}`] = kpi.expr;
+      if (isFiltered && /^sum\(/i.test(kpi.expr.trim())) {
+        baselineFacets[`kpi_${kpi.id}`] = kpi.expr;
+      }
     } else if (kpi.derived) {
       const parsed = parseDerivedExpr(kpi.derived);
       if (parsed) {
@@ -106,11 +119,25 @@ export function compileSolrQuery(dashboard, state) {
     }
   }
 
+  if (isFiltered && (dashboard.kpis || []).some((k) => k.expr === "count()" || /^sum\(/i.test(k.expr || ""))) {
+    const baseFq = (dashboard.curation?.default_filters || []).filter(Boolean);
+    if (state.rollup && dashboard.default_rollup?.field) {
+      const rSort = dashboard.default_rollup.sort ? ` sort='${dashboard.default_rollup.sort}'` : "";
+      baseFq.push(`{!collapse field=${dashboard.default_rollup.field}${rSort}}`);
+    }
+    facet.__baseline = {
+      type: "query",
+      q: "*:*",
+      domain: baseFq.length > 0 ? { query: "*:*", filter: baseFq } : { query: "*:*" },
+      facet: baselineFacets,
+    };
+  }
+
   // 3. Guided Navigation Sidebar Facets
   for (const f of dashboard.facets || []) {
     const key = `f_${f.field}`;
     const subFacet = f.metric ? { m: f.metric } : undefined;
-    const excludeTag = f.multi_select === "OR" || f.type === "range" ? f.field : null;
+    const excludeTag = f.multi_select === "OR" || f.type === "range" || f.type === "date_range" ? f.field : null;
     const activeSort = state.facetSorts?.[f.field] || f.sort_by || (f.metric ? "metric_desc" : "count_desc");
     const sortClause = f.metric && activeSort === "metric_desc" ? "m desc" : "count desc";
     const limit = state.facetLimits?.[f.field] || f.limit || 15;
@@ -135,13 +162,13 @@ export function compileSolrQuery(dashboard, state) {
       };
       if (subFacet) obj.facet = subFacet;
       facet[key] = obj;
-    } else if (f.type === "range") {
+    } else if (f.type === "range" || f.type === "date_range") {
       const obj = {
         type: "range",
         field: f.field,
-        start: f.start ?? 0,
-        end: f.end ?? 2500,
-        gap: f.gap ?? 500,
+        start: f.start ?? (f.type === "date_range" ? "2025-01-01T00:00:00Z" : 0),
+        end: f.end ?? (f.type === "date_range" ? "2027-01-01T00:00:00Z" : 2500),
+        gap: f.gap ?? (f.type === "date_range" ? "+6MONTHS" : 500),
         mincount: 1,
       };
       if (excludeTag) obj.domain = { excludeTags: excludeTag };
@@ -163,13 +190,27 @@ export function compileSolrQuery(dashboard, state) {
     }
   }
 
-  // 4. Dashboard Charts (respect all active filters unless exclude_self: true)
+  // 4. Dashboard Charts (supports line, bar, horizontal_bar, pie, donut, stacked_bar, stacked_area)
   for (const ch of dashboard.charts || []) {
     const key = `c_${ch.id}`;
     const subFacet = {};
     for (const m of ch.metrics || []) {
       if (m.expr && m.expr !== "count()") subFacet[m.id] = m.expr;
     }
+    const isStacked = (ch.type === "stacked_bar" || ch.type === "stacked_area") && ch.stack_by?.field;
+    if (isStacked) {
+      const primaryM = ch.metrics?.[0];
+      const stackSub = primaryM?.expr && primaryM.expr !== "count()" ? { v: primaryM.expr } : undefined;
+      subFacet.__stack = {
+        type: "terms",
+        field: ch.stack_by.field,
+        limit: ch.stack_by.limit || 6,
+        mincount: 1,
+        sort: stackSub ? "v desc" : "count desc",
+        ...(stackSub ? { facet: stackSub } : {}),
+      };
+    }
+
     const cf = ch.facet || {};
     if (cf.type === "date_range" || cf.type === "range") {
       facet[key] = {
@@ -205,7 +246,7 @@ export function compileSolrQuery(dashboard, state) {
       if (m.expr && m.expr !== "count()") cellMetrics[m.id] = m.expr;
     }
     const primaryMetricId = (pv.metrics || []).find((m) => m.expr && m.expr !== "count()")?.id;
-    const rowFacet = {
+    facet[key] = {
       type: "terms",
       field: pv.rows.field,
       limit: pv.rows.limit || 10,
@@ -223,7 +264,6 @@ export function compileSolrQuery(dashboard, state) {
         },
       },
     };
-    facet[key] = rowFacet;
   }
 
   const pageSize = dashboard.records_table?.page_size || 25;
@@ -240,7 +280,6 @@ export function compileSolrQuery(dashboard, state) {
     params.defType = "edismax";
     params.qf = (dashboard.default_search?.fields || ["_text_"]).join(" ");
     if (bq.length > 0) params.bq = bq;
-    // Highlight matching terms in primary text columns
     const textCols = (dashboard.records_table?.columns || [])
       .map((c) => c.field)
       .filter((f) => f.startsWith("txt_"));
@@ -268,10 +307,6 @@ export function compileSolrQuery(dashboard, state) {
   return { solrPayload, derivedMap };
 }
 
-/**
- * Lightweight Typeahead query returning matching dimension refinements
- * AND top product titles in a single fast Solr call.
- */
 export function compileTypeaheadQuery(dashboard, term) {
   const clean = term.trim();
   const expanded = expandSynonyms(clean, dashboard.curation?.synonyms);
@@ -303,10 +338,6 @@ export function compileTypeaheadQuery(dashboard, term) {
   };
 }
 
-/**
- * Builds form-encoded parameters to download the exact current filtered slice
- * directly from Solr's native CSV response writer (wt=csv) — zero backend required.
- */
 export function buildCsvExportParams(dashboard, state, maxRows = 50000) {
   const fq = buildFilterQueries(dashboard, state);
   const rawQuery = state.q && state.q.trim().length > 0 ? state.q.trim() : "*:*";
@@ -333,14 +364,20 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null) {
   const highlighting = raw?.highlighting || {};
   const qTime = raw?.responseHeader?.QTime ?? 0;
   const facetsRaw = raw?.facets || {};
+  const baselineRaw = facetsRaw.__baseline || null;
 
-  // Parse KPIs
+  // Parse KPIs + "% of total" share when filtered
   const kpis = (dashboard.kpis || []).map((kpi) => {
     let value;
+    let baselineValue = null;
     if (kpi.expr === "count()") {
       value = numFound;
+      if (baselineRaw) baselineValue = baselineRaw.count ?? null;
     } else if (kpi.expr) {
       value = facetsRaw[`kpi_${kpi.id}`] ?? 0;
+      if (baselineRaw && baselineRaw[`kpi_${kpi.id}`] !== undefined) {
+        baselineValue = baselineRaw[`kpi_${kpi.id}`];
+      }
     } else if (kpi.derived && derivedMap[kpi.id]) {
       value = evalDerived(
         derivedMap[kpi.id],
@@ -348,7 +385,11 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null) {
         facetsRaw[`kpi_${kpi.id}__r`]
       );
     }
-    return { ...kpi, value };
+    const shareOfTotal =
+      baselineValue !== null && Number(baselineValue) > 0
+        ? Number(value) / Number(baselineValue)
+        : null;
+    return { ...kpi, value, baselineValue, shareOfTotal };
   });
 
   // Parse Sidebar Facets
@@ -364,6 +405,8 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null) {
         const start = Number(b.val);
         const end = start + Number(f.gap ?? 500);
         label = `$${start} – $${end}`;
+      } else if (f.type === "date_range") {
+        label = String(b.val).slice(0, 10);
       }
       return {
         val: b.val,
@@ -380,18 +423,30 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null) {
     return { def: f, buckets, maxMetric, numBuckets };
   });
 
-  // Parse Charts
+  // Parse Charts (including stacked_bar / stacked_area nested series)
   const charts = (dashboard.charts || []).map((ch) => {
     const rawC = facetsRaw[`c_${ch.id}`] || {};
+    const seriesOrder = [];
+    const seriesSeen = new Set();
+
     const buckets = (rawC.buckets || []).map((b) => {
       const label = ch.facet?.type === "date_range" ? String(b.val).slice(0, 7) : String(b.val);
       const metrics = {};
       for (const m of ch.metrics || []) {
         metrics[m.id] = m.expr === "count()" ? b.count : (b[m.id] ?? 0);
       }
-      return { val: b.val, label, count: b.count, metrics };
+      const stackValues = {};
+      for (const sb of b.__stack?.buckets || []) {
+        const sName = String(sb.val);
+        if (!seriesSeen.has(sName)) {
+          seriesSeen.add(sName);
+          seriesOrder.push(sName);
+        }
+        stackValues[sName] = sb.v !== undefined ? sb.v : sb.count;
+      }
+      return { val: b.val, label, count: b.count, metrics, stackValues };
     });
-    return { def: ch, buckets };
+    return { def: ch, buckets, stackSeries: seriesOrder };
   });
 
   // Parse 2D Pivots

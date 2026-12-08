@@ -9,6 +9,11 @@ curation:
     anc: "noise cancelling"
     vac: "vacuum"
     laptop: "ultrabooks"
+
+presets:
+  - { id: anc_sony_bose, label: "ANC: Sony & Bose", q: "anc", filters: { dim_brand: ["Sony", "Bose"] } }
+  - { id: premium_eu,    label: "Premium Europe ($500+)", filters: { dim_region: ["Western Europe", "Northern Europe"] }, rangeFilters: { num_price: { start: 500, end: 2500, label: "$500 – $2500", inclusive: true } } }
+  - { id: audio_drill,   label: "Electronics › Audio", hierFilter: { hier_category: "1/Electronics/Audio" } }
 default_rollup:
   enabled: false
   field: rollup_id
@@ -63,6 +68,14 @@ facets:
     start: 0
     end: 2500
     gap: 500
+    metric: "sum(num_revenue)"
+    metric_label: "Rev"
+  - field: dt_order_date
+    label: Order Date
+    type: date_range
+    start: "2025-01-01T00:00:00Z"
+    end: "2027-01-01T00:00:00Z"
+    gap: "+6MONTHS"
     metric: "sum(num_revenue)"
     metric_label: "Rev"
 

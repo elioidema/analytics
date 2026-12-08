@@ -1,5 +1,5 @@
 import { html, render, useState, useEffect, useCallback, useRef } from "../vendor/htm-preact.mjs";
-import { listProjects, listDashboards, loadDashboard, loadFlowYaml } from "./discovery.js";
+import { listProjects, listDashboards, loadDashboard, loadFlowYaml, listSchemaFields } from "./discovery.js";
 import { readUrlState, writeUrlState } from "./state.js";
 import {
   createInitialState,
@@ -26,8 +26,11 @@ function App() {
   const [isDirty, setIsDirty] = useState(false);
   const [flowYamlText, setFlowYamlText] = useState("");
   const [flowError, setFlowError] = useState(null);
+  const [schemaFields, setSchemaFields] = useState([]);
   const [editorTarget, setEditorTarget] = useState(null);
   const [navState, setNavState] = useState(null);
+  const [customRanges, setCustomRanges] = useState({});
+  const [localBookmarks, setLocalBookmarks] = useState([]);
   const [searchDraft, setSearchDraft] = useState("");
   const [facetSearchDraft, setFacetSearchDraft] = useState({});
   const [result, setResult] = useState(null);
@@ -55,7 +58,7 @@ function App() {
       .catch((e) => setError(e.message));
   }, []);
 
-  // 2. Discover dashboards & load flow.yaml whenever project changes (honoring ?d= from URL)
+  // 2. Discover dashboards, flow.yaml, and indexed schema fields whenever project changes
   useEffect(() => {
     if (!project) return;
     setError(null);
@@ -66,6 +69,9 @@ function App() {
         setFlowYamlText("");
         setFlowError(e.message);
       });
+    listSchemaFields(project)
+      .then((fields) => setSchemaFields(fields))
+      .catch(() => setSchemaFields([]));
 
     listDashboards(project)
       .then((files) => {
@@ -96,6 +102,13 @@ function App() {
         setNavState(init);
         setSearchDraft(init.q || "");
         setFacetSearchDraft({});
+        setCustomRanges({});
+        try {
+          const saved = JSON.parse(localStorage.getItem(`analytics_bookmarks::${project}::${dashFile}`) || "[]");
+          setLocalBookmarks(Array.isArray(saved) ? saved : []);
+        } catch {
+          setLocalBookmarks([]);
+        }
         writeUrlState(project, dashFile, init, true);
       })
       .catch((e) => setError(e.message));
@@ -197,21 +210,94 @@ function App() {
     });
   }, []);
 
-  const toggleRange = useCallback((field, start, end, label) => {
+  const toggleRange = useCallback((field, start, end, label, inclusive = false) => {
     setNavState((prev) => {
       const nextRanges = { ...prev.rangeFilters };
       if (nextRanges[field]?.start === start && nextRanges[field]?.end === end) {
         delete nextRanges[field];
       } else {
-        nextRanges[field] = { start, end, label };
+        nextRanges[field] = { start, end, label, inclusive };
       }
       return { ...prev, rangeFilters: nextRanges, page: 0 };
     });
   }, []);
 
-  const handleChartClick = useCallback((chartDef, bucket) => {
+  const applyCustomRange = (def) => {
+    const draft = customRanges[def.field] || {};
+    const rawMin = (draft.min ?? "").trim();
+    const rawMax = (draft.max ?? "").trim();
+    if (!rawMin && !rawMax) return;
+    if (def.type === "date_range") {
+      const start = rawMin ? `${rawMin}T00:00:00Z` : "*";
+      const end = rawMax ? `${rawMax}T23:59:59Z` : "*";
+      const label = `${rawMin || "…"} to ${rawMax || "…"}`;
+      setNavState((prev) => ({
+        ...prev,
+        rangeFilters: { ...prev.rangeFilters, [def.field]: { start, end, label, inclusive: true } },
+        page: 0,
+      }));
+    } else {
+      const start = rawMin !== "" ? Number(rawMin) : "*";
+      const end = rawMax !== "" ? Number(rawMax) : "*";
+      const label = `${rawMin || "0"} – ${rawMax || "∞"}`;
+      setNavState((prev) => ({
+        ...prev,
+        rangeFilters: { ...prev.rangeFilters, [def.field]: { start, end, label, inclusive: true } },
+        page: 0,
+      }));
+    }
+  };
+
+  const applyPreset = (preset) => {
+    if (!dashboard) return;
+    const next = createInitialState(dashboard, {
+      q: preset.q || "",
+      filters: preset.filters || {},
+      hierFilter: preset.hierFilter || {},
+      rangeFilters: preset.rangeFilters || {},
+      rollup: typeof preset.rollup === "boolean" ? preset.rollup : Boolean(dashboard.default_rollup?.enabled),
+      sort: preset.sort || dashboard.records_table?.default_sort || "score desc",
+    });
+    setSearchDraft(next.q || "");
+    setNavState(next);
+  };
+
+  const saveCurrentBookmark = () => {
+    if (!project || !dashFile || !navState) return;
+    const name = window.prompt("Bookmark name for current view:");
+    if (!name || !name.trim()) return;
+    const entry = {
+      id: `bm_${Date.now()}`,
+      label: name.trim(),
+      q: navState.q || "",
+      filters: navState.filters || {},
+      hierFilter: navState.hierFilter || {},
+      rangeFilters: navState.rangeFilters || {},
+      rollup: Boolean(navState.rollup),
+      sort: navState.sort,
+    };
+    const next = [...localBookmarks, entry];
+    setLocalBookmarks(next);
+    try {
+      localStorage.setItem(`analytics_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
+    } catch { /* ignore storage quota */ }
+  };
+
+  const removeBookmark = (id) => {
+    const next = localBookmarks.filter((b) => b.id !== id);
+    setLocalBookmarks(next);
+    try {
+      localStorage.setItem(`analytics_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
+    } catch { /* ignore */ }
+  };
+
+  const handleChartClick = useCallback((chartDef, bucket, seriesName = null) => {
     const cf = chartDef.facet;
     if (!cf) return;
+    // Stacked charts cross-filter BOTH the X-axis bucket and the stacked series dimension
+    if ((chartDef.type === "stacked_bar" || chartDef.type === "stacked_area") && chartDef.stack_by?.field && seriesName) {
+      toggleTerm(chartDef.stack_by.field, String(seriesName));
+    }
     if (cf.type === "terms") {
       toggleTerm(cf.field, String(bucket.val));
     } else if (cf.type === "date_range") {
@@ -543,12 +629,36 @@ function App() {
                   />
                 `}
 
+                ${(def.type === "range" || def.type === "date_range") && html`
+                  <form
+                    class="custom-range-form"
+                    onSubmit=${(e) => { e.preventDefault(); applyCustomRange(def); }}
+                  >
+                    <input
+                      class="range-input"
+                      type=${def.type === "date_range" ? "date" : "number"}
+                      placeholder=${def.type === "date_range" ? "From" : "Min"}
+                      value=${customRanges[def.field]?.min ?? ""}
+                      onInput=${(e) => setCustomRanges((p) => ({ ...p, [def.field]: { ...p[def.field], min: e.target.value } }))}
+                    />
+                    <span style="color:#94a3b8; font-size:11px;">–</span>
+                    <input
+                      class="range-input"
+                      type=${def.type === "date_range" ? "date" : "number"}
+                      placeholder=${def.type === "date_range" ? "To" : "Max"}
+                      value=${customRanges[def.field]?.max ?? ""}
+                      onInput=${(e) => setCustomRanges((p) => ({ ...p, [def.field]: { ...p[def.field], max: e.target.value } }))}
+                    />
+                    <button type="submit" class="range-go-btn">Go</button>
+                  </form>
+                `}
+
                 <ul class="facet-list">
                   ${buckets.length === 0 && html`
                     <li style="padding:6px 8px; color:#94a3b8; font-size:12px;">No further refinements</li>
                   `}
                   ${buckets.map((b) => {
-                    const isSelected = def.type === "range"
+                    const isSelected = def.type === "range" || def.type === "date_range"
                       ? navState?.rangeFilters?.[def.field]?.start === b.val
                       : (navState?.filters?.[def.field] || []).includes(String(b.val));
                     const barPct = maxMetric > 0
@@ -560,6 +670,12 @@ function App() {
                         setHierarchy(def.field, String(b.val));
                       } else if (def.type === "range") {
                         toggleRange(def.field, b.val, Number(b.val) + Number(def.gap ?? 500), b.label);
+                      } else if (def.type === "date_range") {
+                        const startIso = String(b.val);
+                        const d = new Date(startIso);
+                        const months = String(def.gap || "+6MONTHS").includes("1MONTH") ? 1 : 6;
+                        d.setUTCMonth(d.getUTCMonth() + months);
+                        toggleRange(def.field, startIso, d.toISOString(), `${b.label} (+${months}m)`);
                       } else {
                         toggleTerm(def.field, String(b.val));
                       }
@@ -651,6 +767,26 @@ function App() {
             </div>
           `}
 
+          ${((dashboard?.presets?.length || 0) > 0 || localBookmarks.length > 0 || hasFilters) && html`
+            <div class="presets-bar">
+              <span class="presets-label">Quick Views:</span>
+              ${(dashboard?.presets || []).map((pr) => html`
+                <button key=${pr.id || pr.label} class="preset-pill" onClick=${() => applyPreset(pr)}>
+                  ${pr.label}
+                </button>
+              `)}
+              ${localBookmarks.map((bm) => html`
+                <span key=${bm.id} class="preset-pill preset-local">
+                  <span onClick=${() => applyPreset(bm)}>${bm.label}</span>
+                  <button class="preset-del" onClick=${() => removeBookmark(bm.id)} title="Delete bookmark">×</button>
+                </span>
+              `)}
+              ${hasFilters && html`
+                <button class="preset-pill preset-pin" onClick=${saveCurrentBookmark}>+ Pin View</button>
+              `}
+            </div>
+          `}
+
           <!-- KPI Strip -->
           ${result?.kpis?.length > 0 && html`
             <section class="kpi-section">
@@ -667,6 +803,9 @@ function App() {
                   <div class="kpi-card" key=${k.id}>
                     <div class="kpi-label">${k.label}</div>
                     <div class="kpi-value">${formatValue(k.value, k.format)}</div>
+                    ${k.shareOfTotal !== null && k.shareOfTotal !== undefined && html`
+                      <div class="kpi-share">${(k.shareOfTotal * 100).toFixed(1)}% of total</div>
+                    `}
                   </div>
                 `)}
               </div>
@@ -812,6 +951,7 @@ function App() {
         isDirty=${isDirty}
         flowYamlText=${flowYamlText}
         flowError=${flowError}
+        schemaFields=${schemaFields}
         onClose=${() => setEditorTarget(null)}
         onSwitchTarget=${(next) => setEditorTarget(next)}
         onApplyDashboard=${handleApplyDashboard}
