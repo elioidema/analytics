@@ -22,7 +22,7 @@ if (Test-Path $ConfigFile) {
 if ($Port -eq 0) { $Port = [int]$Cfg["port"] }
 if (-not $Heap) { $Heap = $Cfg["heap"] }
 if (-not $ProjectsDir) {
-    $ProjectsDir = if ($env:ANALYTICS_PROJECTS_DIR) { $env:ANALYTICS_PROJECTS_DIR } else { Join-Path $EngineDir $Cfg["projects_dir"] }
+    $ProjectsDir = if ($env:FACETDASH_PROJECTS_DIR) { $env:FACETDASH_PROJECTS_DIR } else { Join-Path $EngineDir $Cfg["projects_dir"] }
 }
 if (-not (Test-Path $ProjectsDir)) { New-Item -ItemType Directory -Force -Path $ProjectsDir | Out-Null }
 $ProjectsDir = (Resolve-Path $ProjectsDir).Path
@@ -36,14 +36,14 @@ $ProjectsProp = $ProjectsDir -replace '\\', '/'
 $UiProp       = $UiDir -replace '\\', '/'
 $RuntimeProp  = $RuntimeDir -replace '\\', '/'
 
-Write-Host "== Starting Analytics Engine (Solr + Zero-Build SPA) =="
+Write-Host "== Starting FacetDash (Apache Solr + Zero-Build Explorer UI) =="
 Write-Host "   Engine:   $EngineDir"
 Write-Host "   Projects: $ProjectsDir"
 Write-Host "   URL:      http://localhost:$Port/"
 Write-Host "   Solr UI:  http://localhost:$Port/solr/"
 Write-Host "   Heap:     $Heap"
 
-$JavaOpts = "-Danalytics.engine.dir=$EngineProp -Danalytics.projects.dir=$ProjectsProp -Danalytics.ui.dir=$UiProp"
+$JavaOpts = "-Dfacetdash.engine.dir=$EngineProp -Dfacetdash.projects.dir=$ProjectsProp -Dfacetdash.ui.dir=$UiProp"
 $env:SOLR_LOGS_DIR = Join-Path $RuntimeDir "pids"
 
 if ($Foreground) {

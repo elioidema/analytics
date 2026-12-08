@@ -11,10 +11,10 @@ val solrArchiveName = "solr-$solrVersion-slim.tgz"
 val solrDownloadUrl = "https://dlcdn.apache.org/solr/solr/$solrVersion/$solrArchiveName"
 val cacheDir = layout.projectDirectory.dir(".cache")
 val solrArchiveFile = cacheDir.file(solrArchiveName)
-val distRoot = layout.buildDirectory.dir("dist/analytics-suite")
+val distRoot = layout.buildDirectory.dir("dist/facetdash")
 
 allprojects {
-    group = "com.analytics"
+    group = "com.facetdash"
     version = "0.1.0"
 
     repositories {
@@ -40,7 +40,7 @@ val downloadSolr by tasks.registering {
 
 val distBundle by tasks.registering {
     group = "distribution"
-    description = "Assembles the portable analytics-suite/{engine,projects} bundle."
+    description = "Assembles the portable facetdash/{engine,projects} bundle."
     dependsOn(downloadSolr, ":flow:shadowJar")
 
     inputs.dir(layout.projectDirectory.dir("ui"))
@@ -92,7 +92,7 @@ val distBundle by tasks.registering {
             )
             if (redirectBlock.containsMatchIn(content)) {
                 jettyXml.writeText(
-                    redirectBlock.replace(content, "<!-- Root / redirect disabled so Analytics SPA serves at / -->")
+                    redirectBlock.replace(content, "<!-- Root / redirect disabled so FacetDash SPA serves at / -->")
                 )
             }
         }
@@ -101,25 +101,25 @@ val distBundle by tasks.registering {
         val secPolicy = solrDestDir.resolve("server/etc/security.policy")
         if (secPolicy.exists()) {
             val policyText = secPolicy.readText()
-            if (!policyText.contains("analytics.ui.dir")) {
+            if (!policyText.contains("facetdash.ui.dir")) {
                 secPolicy.appendText(
                     """
 
-                    // Analytics Engine portable directories
+                    // FacetDash portable directories
                     grant {
-                      permission java.io.FilePermission "${'$'}{analytics.ui.dir}", "read,readlink";
-                      permission java.io.FilePermission "${'$'}{analytics.ui.dir}${'$'}{/}-", "read,readlink";
-                      permission java.io.FilePermission "${'$'}{analytics.projects.dir}", "read,write,delete,readlink";
-                      permission java.io.FilePermission "${'$'}{analytics.projects.dir}${'$'}{/}-", "read,write,delete,readlink";
-                      permission java.io.FilePermission "${'$'}{analytics.engine.dir}", "read,readlink";
-                      permission java.io.FilePermission "${'$'}{analytics.engine.dir}${'$'}{/}-", "read,readlink";
+                      permission java.io.FilePermission "${'$'}{facetdash.ui.dir}", "read,readlink";
+                      permission java.io.FilePermission "${'$'}{facetdash.ui.dir}${'$'}{/}-", "read,readlink";
+                      permission java.io.FilePermission "${'$'}{facetdash.projects.dir}", "read,write,delete,readlink";
+                      permission java.io.FilePermission "${'$'}{facetdash.projects.dir}${'$'}{/}-", "read,write,delete,readlink";
+                      permission java.io.FilePermission "${'$'}{facetdash.engine.dir}", "read,readlink";
+                      permission java.io.FilePermission "${'$'}{facetdash.engine.dir}${'$'}{/}-", "read,readlink";
                     };
                     """.trimIndent() + "\n"
                 )
             }
         }
 
-        // 3. Copy runtime (solr.xml, configsets/analytics_default) & bin scripts & config.yaml
+        // 3. Copy runtime (solr.xml, configsets/facetdash_default) & bin scripts & config.yaml
         copy {
             from(layout.projectDirectory.dir("solr-config/runtime"))
             into(engineDir.resolve("runtime"))
@@ -138,8 +138,8 @@ val distBundle by tasks.registering {
             into(engineDir)
         }
 
-        // 4. Copy analytics-flow.jar & create shared JDBC drivers/ folder
-        val flowJar = project(":flow").layout.buildDirectory.file("libs/analytics-flow.jar").get().asFile
+        // 4. Copy facetdash-flow.jar & create shared JDBC drivers/ folder
+        val flowJar = project(":flow").layout.buildDirectory.file("libs/facetdash-flow.jar").get().asFile
         copy {
             from(flowJar)
             into(engineDir.resolve("app"))
@@ -181,14 +181,16 @@ val distBundle by tasks.registering {
 
 val distZip by tasks.registering(Zip::class) {
     group = "distribution"
-    description = "Packages the portable analytics-suite/ folder into a zip archive."
+    description = "Packages the portable facetdash/ folder into a zip archive."
     dependsOn(distBundle)
-    archiveBaseName.set("analytics-suite")
+    archiveBaseName.set("facetdash")
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
-    from(layout.buildDirectory.dir("dist")) {
-        exclude("analytics-suite/engine/runtime/pids/**")
-        exclude("analytics-suite/engine/solr/server/logs/**")
-        exclude("analytics-suite/projects/*/data/index/**")
-        exclude("analytics-suite/projects/*/flow/sources/*.csv")
+    into("facetdash") {
+        from(distRoot) {
+            exclude("engine/runtime/pids/**")
+            exclude("engine/solr/server/logs/**")
+            exclude("projects/*/data/index/**")
+            exclude("projects/*/flow/sources/*.csv")
+        }
     }
 }

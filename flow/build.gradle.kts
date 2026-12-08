@@ -24,11 +24,11 @@ tasks.test {
 }
 
 tasks.withType<ShadowJar> {
-    archiveBaseName.set("analytics-flow")
+    archiveBaseName.set("facetdash-flow")
     archiveClassifier.set("")
     archiveVersion.set("")
     mergeServiceFiles()
     manifest {
-        attributes["Main-Class"] = "com.analytics.flow.MainKt"
+        attributes["Main-Class"] = "com.facetdash.flow.MainKt"
     }
 }

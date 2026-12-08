@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -36,12 +36,12 @@ fun main(args: Array<String>) {
 
     val projectsDir = Paths.get(
         options["projects-dir"]
-            ?: System.getenv("ANALYTICS_PROJECTS_DIR")
+            ?: System.getenv("FACETDASH_PROJECTS_DIR")
             ?: "../projects"
     ).toAbsolutePath().normalize()
 
     val solrUrl = options["solr"]
-        ?: System.getenv("ANALYTICS_SOLR_URL")
+        ?: System.getenv("FACETDASH_SOLR_URL")
         ?: "http://localhost:8080/solr"
 
     when (command) {
@@ -116,7 +116,7 @@ private fun initProject(projectDir: Path, name: String) {
 
     val coreProps = slotADir.resolve("core.properties")
     if (!Files.exists(coreProps)) {
-        Files.writeString(coreProps, "name=$name\nconfigSet=analytics_default\ndataDir=index\n", StandardCharsets.UTF_8)
+        Files.writeString(coreProps, "name=$name\nconfigSet=facetdash_default\ndataDir=index\n", StandardCharsets.UTF_8)
     }
 
     val flowYaml = flowDir.resolve("flow.yaml")
@@ -175,7 +175,7 @@ private fun initProject(projectDir: Path, name: String) {
 private fun printUsage() {
     println(
         """
-        Analytics Flow CLI (Pure JVM + Apache Solr)
+        FacetDash Flow CLI (Pure JVM + Apache Solr)
         Commands:
           init <project>                      Create a new swap-ready project (data/, flow/, dashboards/)
           validate <project>                  Validate flow.yaml, CSV headers, transform script, and dashboards

@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory

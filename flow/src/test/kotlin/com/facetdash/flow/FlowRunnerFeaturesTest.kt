@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -28,7 +28,7 @@ class FlowRunnerFeaturesTest {
         Files.writeString(
             script,
             """
-            import com.analytics.flow.RowTransform;
+            import com.facetdash.flow.RowTransform;
             import java.util.Map;
 
             public class CustomTransform implements RowTransform {

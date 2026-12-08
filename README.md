@@ -1,10 +1,10 @@
-# Analytics Engine
+# FacetDash
 
-A fast, lightweight, **copy-and-move** faceted search and analytics engine powered by **Apache Solr** and a **zero-build web UI**.
+A fast, lightweight, **copy-and-move** faceted search and analytics workbench — **powered by Apache Solr** and a **zero-build web UI**.
 
 Ingest data from **CSV, JSONL, or SQL databases (JDBC)**, declare dashboards in **YAML**, and explore millions of rows with multi-select filtering, real-time aggregations (`SUM`, `AVG`, `P95`, `HLL`, `% of total`), interactive charts, 2D heatmaps, and an **in-browser live YAML editor** — **requiring only JDK 21**.
 
-![Analytics Explorer — Filtered view with Quick Views, KPI share badges, and interactive charts](docs/images/sales-explorer.png)
+![FacetDash — Filtered view with Quick Views, KPI share badges, and interactive charts](docs/images/sales-explorer.png)
 
 ## Contents
 - [Why It's Simple](#why-its-simple)
@@ -27,7 +27,7 @@ Ingest data from **CSV, JSONL, or SQL databases (JDBC)**, declare dashboards in 
 
 ## Quick Start (2 Minutes)
 
-> **Prerequisite:** [JDK 21](https://adoptium.net/) (plus Gradle 8.x if building from source; not required when using `analytics-suite.zip`).
+> **Prerequisite:** [JDK 21](https://adoptium.net/) (plus Gradle 8.x if building from source; not required when using `facetdash.zip`).
 
 ### 1. Build the portable bundle
 ```powershell
@@ -39,24 +39,24 @@ gradle distZip
 ### 2. Start the server
 ```powershell
 # Windows
-.\build\dist\analytics-suite\engine\bin\start.cmd
+.\build\dist\facetdash\engine\bin\start.cmd
 
 # Linux / macOS
-./build/dist/analytics-suite/engine/bin/start.sh
+./build/dist/facetdash/engine/bin/start.sh
 ```
 
 ### 3. Generate demo data & open the Explorer
 ```powershell
 # Fast 100k-row demo (~5 seconds) — or use --rows 5000000 for the full 5M benchmark
-.\build\dist\analytics-suite\engine\bin\flow.cmd generate demo_retail --rows 100000
-.\build\dist\analytics-suite\engine\bin\flow.cmd run demo_retail
+.\build\dist\facetdash\engine\bin\flow.cmd generate demo_retail --rows 100000
+.\build\dist\facetdash\engine\bin\flow.cmd run demo_retail
 ```
 
 Open **http://localhost:8080/** *(Solr Admin UI is also at **http://localhost:8080/solr/**)*.
 
 Stop anytime with:
 ```powershell
-.\build\dist\analytics-suite\engine\bin\stop.cmd   # or ./stop.sh
+.\build\dist\facetdash\engine\bin\stop.cmd   # or ./stop.sh
 ```
 
 ---
@@ -65,11 +65,11 @@ Stop anytime with:
 
 Everything splits into **two cleanly separated folders**: upgrade `engine/` without touching user projects, or zip any single `projects/<name>/` folder to share a complete dataset + dashboards.
 
-![Portable Two-Folder Architecture](docs/images/architecture.svg)
+![FacetDash Portable Two-Folder Architecture](docs/images/architecture.svg)
 
 | Folder | What Lives Here |
 | :--- | :--- |
-| **`engine/`** | Apache Solr 9.11 slim (with Jetty), `analytics-flow.jar`, offline UI (`ui/`), shared JDBC drivers (`app/drivers/`), `config.yaml`, and relative `start`/`stop`/`flow` scripts. |
+| **`engine/`** | Apache Solr 9.11 slim (with Jetty), `facetdash-flow.jar`, offline UI (`ui/`), shared JDBC drivers (`app/drivers/`), `config.yaml`, and relative `start`/`stop`/`flow` scripts. |
 | **`projects/<name>/data/`** | The ingested Solr core (`slot_a`/`slot_b` for zero-downtime swaps + optional `.watermark`). |
 | **`projects/<name>/flow/`** | `flow.yaml` ingestion & field mapping config, optional source files (`sources/`), project-local JDBC drivers (`drivers/`), and optional compiled Java transforms. |
 | **`projects/<name>/dashboards/`** | Hot-reloaded `.yaml` / `.json` front-end dashboard definitions (add as many views per project as you want). |
@@ -106,14 +106,14 @@ Click **`YAML`** on any component (KPIs, facet, chart, pivot, or table), or **`D
 ### 4-Step Project Workflow
 ```powershell
 # 1. Scaffold projects/my_project/{data,flow,dashboards}
-.\build\dist\analytics-suite\engine\bin\flow.cmd init my_project
+.\build\dist\facetdash\engine\bin\flow.cmd init my_project
 
 # 2. Configure projects/my_project/flow/flow.yaml (CSV, JSONL, or JDBC — see below)
 # 3. Validate config, headers/query, transforms, and dashboards
-.\build\dist\analytics-suite\engine\bin\flow.cmd validate my_project
+.\build\dist\facetdash\engine\bin\flow.cmd validate my_project
 
 # 4. Stream-ingest into Solr (supports zero-downtime mode: swap)
-.\build\dist\analytics-suite\engine\bin\flow.cmd run my_project
+.\build\dist\facetdash\engine\bin\flow.cmd run my_project
 ```
 
 ### Choose a Source Block in `flow/flow.yaml`
@@ -218,7 +218,7 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 - **Mapping functions**: `${col}`, `${0}` (headerless CSV), `double()`, `long()`, `bool()`, `isoDate(col, 'yyyy-MM-dd')`, `hierarchy(a, b, c)`, `split(col, ';')`, `lower()`, `upper()`, `trim()`, `coalesce(a, 'fallback')`, `concat(...)`, `replace(col, old, new)`, `round(expr, 2)`, `abs(expr)`, and precedence-aware arithmetic (`+ - * /` with parentheses).
 - **Row filter**: `filter: "long(qty) > 0 && double(price) >= 10"` (supports `&&`, `||`, `==`, `!=`, `>`, `>=`, `<`, `<=`).
 - **Environment variables**: `${env:VAR}` or `${env:VAR:-default}` in `jdbc.url`, `jdbc.user`, and `jdbc.password`.
-- **Custom JVM transform hook**: Set `transform_script: "MyTransform.java"` (under `csv:`, `jsonl:`, or `jdbc:`) implementing `com.analytics.flow.RowTransform`. Compiled in-memory by the host JDK 21 `javac` with zero extra dependencies and native JIT speed.
+- **Custom JVM transform hook**: Set `transform_script: "MyTransform.java"` (under `csv:`, `jsonl:`, or `jdbc:`) implementing `com.facetdash.flow.RowTransform`. Compiled in-memory by the host JDK 21 `javac` with zero extra dependencies and native JIT speed.
 
 </details>
 
@@ -241,3 +241,18 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 By default the serverless SPA talks directly to `/solr` on localhost (ideal for desktop / trusted internal use). For shared networks, copy `engine/runtime/security.json.example` to `engine/runtime/security.json` and update the admin credential hash to allow anonymous read-only `/query` + core listing while requiring authentication for `/update` and admin mutations.
 
 </details>
+
+---
+
+## Publishing the Marketing Website (GitHub Pages)
+
+A self-contained, zero-build single-page marketing site lives in [`site/`](site/index.html) along with a ready-to-use workflow in [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+
+To publish it on GitHub Pages:
+1. Open your repository **Settings → Pages**.
+2. Under **Build and deployment → Source**, choose **GitHub Actions**.
+3. Push to `master` (or run the **Deploy FacetDash Site to GitHub Pages** workflow manually).
+
+---
+
+*FacetDash is an independent open-source project powered by Apache Solr. Apache, Apache Solr, and Apache ECharts are trademarks of the Apache Software Foundation.*

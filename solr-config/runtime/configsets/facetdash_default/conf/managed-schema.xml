@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<schema name="analytics_default" version="1.7">
+<schema name="facetdash_default" version="1.7">
   <uniqueKey>id</uniqueKey>
 
   <!-- Core required & rollup fields -->

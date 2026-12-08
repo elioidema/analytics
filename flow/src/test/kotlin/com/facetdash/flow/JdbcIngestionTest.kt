@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -16,7 +16,7 @@ class JdbcIngestionTest {
 
     @Test
     fun `interpolates environment variables with defaults`() {
-        assertEquals("fallback_user", EnvInterpolator.resolve("\${env:NONEXISTENT_ANALYTICS_VAR:-fallback_user}"))
+        assertEquals("fallback_user", EnvInterpolator.resolve("\${env:NONEXISTENT_FACETDASH_VAR:-fallback_user}"))
         assertEquals("jdbc:h2:mem:test", EnvInterpolator.resolve("jdbc:h2:mem:\${env:NONEXISTENT_DB:-test}"))
     }
 
@@ -68,16 +68,16 @@ class JdbcIngestionTest {
 
     @Test
     fun `ingests SQL JOIN query via JDBC into live Solr core with exact analytics`() {
-        val solrUrl = System.getenv("ANALYTICS_SOLR_URL") ?: "http://localhost:8080/solr"
+        val solrUrl = System.getenv("FACETDASH_SOLR_URL") ?: "http://localhost:8080/solr"
         val solr = SolrHttpClient(solrUrl)
         assumeTrue(solr.isAlive(), "Skipping live JDBC->Solr test: Solr not reachable at $solrUrl")
 
-        val projectsRoot = Paths.get("../build/dist/analytics-suite/projects").toAbsolutePath().normalize()
+        val projectsRoot = Paths.get("../build/dist/facetdash/projects").toAbsolutePath().normalize()
         assumeTrue(Files.isDirectory(projectsRoot), "Skipping live test: dist projects folder not found")
 
         val coreName = "_test_jdbc_sql"
         val projectDir = projectsRoot.resolve(coreName)
-        val dbUrl = "jdbc:h2:mem:analytics_jdbc_test;DB_CLOSE_DELAY=-1"
+        val dbUrl = "jdbc:h2:mem:facetdash_jdbc_test;DB_CLOSE_DELAY=-1"
 
         try {
             // 1. Seed in-memory H2 SQL database with 2 normalized tables (products + orders)

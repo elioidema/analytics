@@ -42,7 +42,7 @@
             <Call class="org.eclipse.jetty.util.resource.Resource" name="newResource">
               <Arg>
                 <New class="java.io.File">
-                  <Arg><SystemProperty name="analytics.projects.dir"/></Arg>
+                  <Arg><SystemProperty name="facetdash.projects.dir"/></Arg>
                 </New>
               </Arg>
             </Call>

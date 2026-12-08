@@ -17,7 +17,7 @@
   <!-- Header Banner -->
   <rect x="24" y="18" width="912" height="36" rx="8" fill="#0f172a"/>
   <circle cx="44" cy="36" r="5" fill="#38bdf8"/>
-  <text x="58" y="41" fill="#f8fafc" font-size="14" font-weight="700">Portable Analytics Suite — Two Folders, One JVM, Zero Docker / Node / Python</text>
+  <text x="58" y="41" fill="#f8fafc" font-size="14" font-weight="700">FacetDash — Two Folders, One JVM, Zero Docker / Node / Python</text>
   <rect x="795" y="25" width="128" height="22" rx="11" fill="#1e293b" stroke="#334155"/>
   <text x="859" y="40" fill="#38bdf8" font-size="11" font-weight="600" text-anchor="middle">Requires JDK 21 only</text>
 
@@ -62,7 +62,7 @@
 
   <!-- Flow CLI inside engine/ -->
   <rect x="262" y="294" width="310" height="76" rx="9" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.2"/>
-  <text x="276" y="315" fill="#92400e" font-size="12" font-weight="700">flow CLI  (analytics-flow.jar)</text>
+  <text x="276" y="315" fill="#92400e" font-size="12" font-weight="700">flow CLI  (facetdash-flow.jar)</text>
   <text x="276" y="334" fill="#78350f" font-size="11">CSV · JSONL · JDBC SQL (Watermark Sync)</text>
   <text x="276" y="352" fill="#92400e" font-size="10.5">Atomic SWAP · app/drivers/ · validate · bench</text>
 

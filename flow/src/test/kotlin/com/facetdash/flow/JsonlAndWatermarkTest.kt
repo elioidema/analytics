@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -13,11 +13,11 @@ class JsonlAndWatermarkTest {
 
     @Test
     fun `streams nested JSONL files into live Solr core with exact analytics`() {
-        val solrUrl = System.getenv("ANALYTICS_SOLR_URL") ?: "http://localhost:8080/solr"
+        val solrUrl = System.getenv("FACETDASH_SOLR_URL") ?: "http://localhost:8080/solr"
         val solr = SolrHttpClient(solrUrl)
         assumeTrue(solr.isAlive(), "Skipping live JSONL test: Solr not reachable")
 
-        val projectsRoot = Paths.get("../build/dist/analytics-suite/projects").toAbsolutePath().normalize()
+        val projectsRoot = Paths.get("../build/dist/facetdash/projects").toAbsolutePath().normalize()
         assumeTrue(Files.isDirectory(projectsRoot))
 
         val coreName = "_test_jsonl_stream"
@@ -75,16 +75,16 @@ class JsonlAndWatermarkTest {
 
     @Test
     fun `performs incremental JDBC watermark sync across two runs`() {
-        val solrUrl = System.getenv("ANALYTICS_SOLR_URL") ?: "http://localhost:8080/solr"
+        val solrUrl = System.getenv("FACETDASH_SOLR_URL") ?: "http://localhost:8080/solr"
         val solr = SolrHttpClient(solrUrl)
         assumeTrue(solr.isAlive(), "Skipping live watermark test: Solr not reachable")
 
-        val projectsRoot = Paths.get("../build/dist/analytics-suite/projects").toAbsolutePath().normalize()
+        val projectsRoot = Paths.get("../build/dist/facetdash/projects").toAbsolutePath().normalize()
         assumeTrue(Files.isDirectory(projectsRoot))
 
         val coreName = "_test_jdbc_watermark"
         val projectDir = projectsRoot.resolve(coreName)
-        val dbUrl = "jdbc:h2:mem:analytics_wm_test;DB_CLOSE_DELAY=-1"
+        val dbUrl = "jdbc:h2:mem:facetdash_wm_test;DB_CLOSE_DELAY=-1"
 
         try {
             DriverManager.getConnection(dbUrl, "sa", "").use { conn ->

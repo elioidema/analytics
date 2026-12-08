@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals

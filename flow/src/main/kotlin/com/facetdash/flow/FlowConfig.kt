@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty

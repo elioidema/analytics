@@ -14,10 +14,10 @@ if [[ -f "$CONFIG_FILE" ]]; then
   [[ -n "$CFG_PROJ" ]] && REL_PROJECTS="$CFG_PROJ"
 fi
 
-PROJECTS_DIR="${ANALYTICS_PROJECTS_DIR:-$ENGINE_DIR/$REL_PROJECTS}"
+PROJECTS_DIR="${FACETDASH_PROJECTS_DIR:-$ENGINE_DIR/$REL_PROJECTS}"
 mkdir -p "$PROJECTS_DIR"
-export ANALYTICS_PROJECTS_DIR="$(cd "$PROJECTS_DIR" && pwd)"
-export ANALYTICS_SOLR_URL="${ANALYTICS_SOLR_URL:-http://localhost:$PORT/solr}"
-export ANALYTICS_DRIVERS_DIR="$ENGINE_DIR/app/drivers"
+export FACETDASH_PROJECTS_DIR="$(cd "$PROJECTS_DIR" && pwd)"
+export FACETDASH_SOLR_URL="${FACETDASH_SOLR_URL:-http://localhost:$PORT/solr}"
+export FACETDASH_DRIVERS_DIR="$ENGINE_DIR/app/drivers"
 
-exec java -Xmx1g -jar "$ENGINE_DIR/app/analytics-flow.jar" "$@"
+exec java -Xmx1g -jar "$ENGINE_DIR/app/facetdash-flow.jar" "$@"

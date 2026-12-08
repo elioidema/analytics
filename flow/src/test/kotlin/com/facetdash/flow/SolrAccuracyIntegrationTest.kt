@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -20,12 +20,12 @@ class SolrAccuracyIntegrationTest {
 
     @Test
     fun `verifies exact faceted analytics ground truth and zero-downtime atomic SWAP`() {
-        val solrUrl = System.getenv("ANALYTICS_SOLR_URL") ?: "http://localhost:8080/solr"
+        val solrUrl = System.getenv("FACETDASH_SOLR_URL") ?: "http://localhost:8080/solr"
         val solr = SolrHttpClient(solrUrl)
         assumeTrue(solr.isAlive(), "Skipping live Solr integration test: Solr not reachable at $solrUrl")
 
         // Create temporary project under the live engine's projects/ folder so security.policy grants access
-        val projectsRoot = Paths.get("../build/dist/analytics-suite/projects").toAbsolutePath().normalize()
+        val projectsRoot = Paths.get("../build/dist/facetdash/projects").toAbsolutePath().normalize()
         assumeTrue(Files.isDirectory(projectsRoot), "Skipping live test: dist projects folder not found at $projectsRoot")
 
         val coreName = "_test_accuracy_phase1"
@@ -64,7 +64,7 @@ class SolrAccuracyIntegrationTest {
             Files.writeString(
                 flowDir.resolve("MarginTransform.java"),
                 """
-                import com.analytics.flow.RowTransform;
+                import com.facetdash.flow.RowTransform;
                 import java.util.Map;
 
                 public class MarginTransform implements RowTransform {

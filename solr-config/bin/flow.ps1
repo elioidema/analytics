@@ -16,15 +16,15 @@ if (Test-Path $ConfigFile) {
     }
 }
 
-$ProjectsDir = if ($env:ANALYTICS_PROJECTS_DIR) { $env:ANALYTICS_PROJECTS_DIR } else { Join-Path $EngineDir $Cfg["projects_dir"] }
+$ProjectsDir = if ($env:FACETDASH_PROJECTS_DIR) { $env:FACETDASH_PROJECTS_DIR } else { Join-Path $EngineDir $Cfg["projects_dir"] }
 if (-not (Test-Path $ProjectsDir)) { New-Item -ItemType Directory -Force -Path $ProjectsDir | Out-Null }
 $ProjectsDir = (Resolve-Path $ProjectsDir).Path
-$SolrUrl = if ($env:ANALYTICS_SOLR_URL) { $env:ANALYTICS_SOLR_URL } else { "http://localhost:$($Cfg['port'])/solr" }
-$FlowJar = Join-Path $EngineDir "app\analytics-flow.jar"
+$SolrUrl = if ($env:FACETDASH_SOLR_URL) { $env:FACETDASH_SOLR_URL } else { "http://localhost:$($Cfg['port'])/solr" }
+$FlowJar = Join-Path $EngineDir "app\facetdash-flow.jar"
 
-$env:ANALYTICS_PROJECTS_DIR = $ProjectsDir
-$env:ANALYTICS_SOLR_URL = $SolrUrl
-$env:ANALYTICS_DRIVERS_DIR = Join-Path $EngineDir "app\drivers"
+$env:FACETDASH_PROJECTS_DIR = $ProjectsDir
+$env:FACETDASH_SOLR_URL = $SolrUrl
+$env:FACETDASH_DRIVERS_DIR = Join-Path $EngineDir "app\drivers"
 
 & java -Xmx1g -jar $FlowJar @FlowArgs
 exit $LASTEXITCODE

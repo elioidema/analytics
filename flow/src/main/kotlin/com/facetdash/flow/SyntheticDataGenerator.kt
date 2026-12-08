@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files

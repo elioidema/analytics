@@ -1,3 +1,3 @@
-rootProject.name = "analytics-engine"
+rootProject.name = "facetdash"
 
 include("flow")

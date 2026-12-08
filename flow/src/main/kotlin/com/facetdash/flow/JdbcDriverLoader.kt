@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import java.net.URL
 import java.net.URLClassLoader
@@ -43,7 +43,7 @@ object JdbcDriverLoader {
         }
 
         val searchDirs = mutableListOf(flowDir.resolve("drivers"))
-        System.getenv("ANALYTICS_DRIVERS_DIR")?.takeIf { it.isNotBlank() }?.let {
+        System.getenv("FACETDASH_DRIVERS_DIR")?.takeIf { it.isNotBlank() }?.let {
             searchDirs.add(Paths.get(it))
         }
         // Also check sibling drivers/ next to analytics-flow.jar

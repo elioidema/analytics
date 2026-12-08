@@ -16,5 +16,5 @@ if ($Port -eq 0) {
 }
 
 $SolrCmd = Join-Path $EngineDir "solr\bin\solr.cmd"
-Write-Host "== Stopping Analytics Engine on port $Port =="
+Write-Host "== Stopping FacetDash on port $Port =="
 & $SolrCmd stop -p $Port

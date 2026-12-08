@@ -104,7 +104,7 @@ function App() {
         setFacetSearchDraft({});
         setCustomRanges({});
         try {
-          const saved = JSON.parse(localStorage.getItem(`analytics_bookmarks::${project}::${dashFile}`) || "[]");
+          const saved = JSON.parse(localStorage.getItem(`facetdash_bookmarks::${project}::${dashFile}`) || "[]");
           setLocalBookmarks(Array.isArray(saved) ? saved : []);
         } catch {
           setLocalBookmarks([]);
@@ -279,7 +279,7 @@ function App() {
     const next = [...localBookmarks, entry];
     setLocalBookmarks(next);
     try {
-      localStorage.setItem(`analytics_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
+      localStorage.setItem(`facetdash_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
     } catch { /* ignore storage quota */ }
   };
 
@@ -287,7 +287,7 @@ function App() {
     const next = localBookmarks.filter((b) => b.id !== id);
     setLocalBookmarks(next);
     try {
-      localStorage.setItem(`analytics_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
+      localStorage.setItem(`facetdash_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
     } catch { /* ignore */ }
   };
 
@@ -468,7 +468,7 @@ function App() {
       <header class="topbar">
         <div class="brand">
           <span class="brand-dot"></span>
-          <span>Analytics Engine</span>
+          <span>FacetDash</span>
         </div>
 
         <select value=${project} onChange=${(e) => setProject(e.target.value)} title="User Project">

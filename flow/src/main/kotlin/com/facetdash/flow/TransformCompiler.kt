@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import java.net.URLClassLoader
 import java.nio.file.Files
@@ -23,7 +23,7 @@ object TransformCompiler {
         val compiler = ToolProvider.getSystemJavaCompiler()
             ?: error("Host JDK compiler (javac) not available. Ensure you are running with a full JDK 21 (not JRE).")
 
-        val tempOutDir = Files.createTempDirectory("analytics-transform-")
+        val tempOutDir = Files.createTempDirectory("facetdash-transform-")
         tempOutDir.toFile().deleteOnExit()
 
         val diagnostics = DiagnosticCollector<JavaFileObject>()
@@ -56,6 +56,6 @@ object TransformCompiler {
                 return clazz.getDeclaredConstructor().newInstance() as RowTransform
             }
         }
-        error("No class implementing com.analytics.flow.RowTransform found in '$sourceFile'")
+        error("No class implementing com.facetdash.flow.RowTransform found in '$sourceFile'")
     }
 }

@@ -18,16 +18,16 @@ if [[ -f "$CONFIG_FILE" ]]; then
   [[ -n "$CFG_PROJ" ]] && REL_PROJECTS="$CFG_PROJ"
 fi
 
-PROJECTS_DIR="${ANALYTICS_PROJECTS_DIR:-$ENGINE_DIR/$REL_PROJECTS}"
+PROJECTS_DIR="${FACETDASH_PROJECTS_DIR:-$ENGINE_DIR/$REL_PROJECTS}"
 mkdir -p "$PROJECTS_DIR"
 PROJECTS_DIR="$(cd "$PROJECTS_DIR" && pwd)"
 UI_DIR="$ENGINE_DIR/ui"
 RUNTIME_DIR="$ENGINE_DIR/runtime"
 
 export SOLR_LOGS_DIR="$RUNTIME_DIR/pids"
-JAVA_OPTS="-Danalytics.engine.dir=$ENGINE_DIR -Danalytics.projects.dir=$PROJECTS_DIR -Danalytics.ui.dir=$UI_DIR"
+JAVA_OPTS="-Dfacetdash.engine.dir=$ENGINE_DIR -Dfacetdash.projects.dir=$PROJECTS_DIR -Dfacetdash.ui.dir=$UI_DIR"
 
-echo "== Starting Analytics Engine (Solr + Zero-Build SPA) =="
+echo "== Starting FacetDash (Apache Solr + Zero-Build Explorer UI) =="
 echo "   Engine:   $ENGINE_DIR"
 echo "   Projects: $PROJECTS_DIR"
 echo "   URL:      http://localhost:$PORT/"

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <solr>
-  <str name="coreRootDirectory">${analytics.projects.dir}</str>
-  <str name="configSetBaseDir">${analytics.engine.dir}/runtime/configsets</str>
-  <str name="allowPaths">${analytics.projects.dir},${analytics.engine.dir}</str>
+  <str name="coreRootDirectory">${facetdash.projects.dir}</str>
+  <str name="configSetBaseDir">${facetdash.engine.dir}/runtime/configsets</str>
+  <str name="allowPaths">${facetdash.projects.dir},${facetdash.engine.dir}</str>
 
   <int name="maxBooleanClauses">${solr.max.booleanClauses:4096}</int>
   <str name="sharedLib">${solr.sharedLib:}</str>

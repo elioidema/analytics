@@ -1,4 +1,4 @@
-package com.analytics.flow
+package com.facetdash.flow
 
 import java.nio.file.Files
 import java.nio.file.Path
