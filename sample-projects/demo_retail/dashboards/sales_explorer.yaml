@@ -1,6 +1,6 @@
 id: sales_explorer
 title: Retail Sales Explorer
-description: Endeca-style guided navigation & real-time faceted analytics over retail orders
+description: Guided navigation & real-time faceted analytics over retail orders
 default_search:
   fields: ["txt_title^3", "_text_"]
   placeholder: "Search products, brands, or aliases (e.g. anc, wireless)..."

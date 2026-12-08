@@ -1,6 +1,6 @@
-# Open-Source Endeca-Like Analytics Engine (Pure JVM + Apache Solr)
+# Open-Source Faceted Analytics Engine (Pure JVM + Apache Solr)
 
-A fast, lightweight, easily movable Endeca-style faceted search & analytics engine built with:
+A fast, lightweight, easily movable faceted search & analytics engine built with:
 - **Apache Solr 9.11.0 (Slim)** on its bundled **Eclipse Jetty** webserver (single JVM, single port `8080`)
 - **Zero-Build Offline ESM SPA** (`Preact + HTM`, `Apache ECharts`, `js-yaml`) served directly from Jetty at `/` — no Node.js, no custom backend server, no CORS
 - **Kotlin 21 + Gradle CLI (`analytics-flow.jar`)** for high-speed streaming CSV ingestion (`FastCSV`) and benchmarking
@@ -14,7 +14,7 @@ analytics-suite/
 ├── engine/                 # Software & all dependencies (movable independently)
 │   ├── bin/                # start/stop/flow scripts (.ps1 and .sh)
 │   ├── solr/               # Vendored Apache Solr 9.11.0 slim + Jetty contexts
-│   ├── runtime/            # solr.xml (coreRootDirectory -> ../projects) & endeca_default configset
+│   ├── runtime/            # solr.xml (coreRootDirectory -> ../projects) & analytics_default configset
 │   ├── app/                # analytics-flow.jar
 │   ├── ui/                 # Zero-build offline ESM SPA
 │   └── config.yaml         # Default port (8080), heap (3g), relative projects_dir (../projects)
@@ -39,7 +39,7 @@ gradle distBundle
 .\build\dist\analytics-suite\engine\bin\flow.cmd generate demo_retail --rows 5000000
 .\build\dist\analytics-suite\engine\bin\flow.cmd run demo_retail
 
-# 4. Run the Endeca faceted analytics benchmark
+# 4. Run the faceted analytics benchmark
 .\build\dist\analytics-suite\engine\bin\flow.cmd bench demo_retail
 
 # 5. Stop the engine

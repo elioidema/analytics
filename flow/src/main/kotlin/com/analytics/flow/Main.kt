@@ -116,7 +116,7 @@ private fun initProject(projectDir: Path, name: String) {
 
     val coreProps = slotADir.resolve("core.properties")
     if (!Files.exists(coreProps)) {
-        Files.writeString(coreProps, "name=$name\nconfigSet=endeca_default\ndataDir=index\n", StandardCharsets.UTF_8)
+        Files.writeString(coreProps, "name=$name\nconfigSet=analytics_default\ndataDir=index\n", StandardCharsets.UTF_8)
     }
 
     val flowYaml = flowDir.resolve("flow.yaml")
@@ -183,7 +183,7 @@ private fun printUsage() {
           optimize <project> [--segments N]   Merge Lucene segments for faster analytics (default: 4)
           generate <project> [--rows N]       Generate synthetic retail CSV (default 5,000,000 rows)
           run <project>                       Stream-ingest CSV(s) via flow/flow.yaml into Solr
-          bench <project> [--iterations N]    Run Endeca faceted analytics benchmark suite
+          bench <project> [--iterations N]    Run faceted analytics benchmark suite
 
         Global options:
           --projects-dir <path>               Path to projects/ folder (default: ../projects)

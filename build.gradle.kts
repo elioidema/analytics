@@ -119,7 +119,7 @@ val distBundle by tasks.registering {
             }
         }
 
-        // 3. Copy runtime (solr.xml, configsets/endeca_default) & bin scripts & config.yaml
+        // 3. Copy runtime (solr.xml, configsets/analytics_default) & bin scripts & config.yaml
         copy {
             from(layout.projectDirectory.dir("solr-config/runtime"))
             into(engineDir.resolve("runtime"))

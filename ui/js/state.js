@@ -1,5 +1,5 @@
 /**
- * Encodes and decodes Endeca NavigationState + active project/dashboard
+ * Encodes and decodes NavigationState + active project/dashboard
  * to and from URL query parameters so every analytics view is bookmarkable
  * and works with browser Back / Forward navigation.
  */

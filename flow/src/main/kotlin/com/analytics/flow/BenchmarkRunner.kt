@@ -9,7 +9,7 @@ class BenchmarkRunner(private val solr: SolrHttpClient) {
     data class BenchCase(val name: String, val jsonQuery: String)
 
     fun run(projectName: String, projectDir: Path, iterations: Int = 25) {
-        println("== Running Endeca Faceted Analytics Benchmark on '$projectName' ($iterations warm iterations/query) ==")
+        println("== Running Faceted Analytics Benchmark on '$projectName' ($iterations warm iterations/query) ==")
 
         val indexDir = projectDir.resolve("data/index")
         if (Files.exists(indexDir)) {

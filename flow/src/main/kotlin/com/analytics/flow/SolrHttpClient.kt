@@ -68,12 +68,12 @@ class SolrHttpClient(
 
     fun coreExists(coreName: String): Boolean = getCoreInfo(coreName) != null
 
-    fun ensureCore(coreName: String, coreInstanceDir: Path, configSet: String = "endeca_default") {
+    fun ensureCore(coreName: String, coreInstanceDir: Path, configSet: String = "analytics_default") {
         if (coreExists(coreName)) return
         createCore(coreName, coreInstanceDir, configSet)
     }
 
-    fun createCore(coreName: String, coreInstanceDir: Path, configSet: String = "endeca_default") {
+    fun createCore(coreName: String, coreInstanceDir: Path, configSet: String = "analytics_default") {
         Files.createDirectories(coreInstanceDir)
         val propsFile = coreInstanceDir.resolve("core.properties")
         // Solr CREATE fails if core.properties already exists; remove first and rewrite clean relative properties after
@@ -100,7 +100,7 @@ class SolrHttpClient(
         if (resp.statusCode() != 200) error("Failed to UNLOAD core '$coreName': ${resp.body()}")
     }
 
-    fun writeRelativeCoreProperties(coreInstanceDir: Path, coreName: String, configSet: String = "endeca_default") {
+    fun writeRelativeCoreProperties(coreInstanceDir: Path, coreName: String, configSet: String = "analytics_default") {
         val propsFile = coreInstanceDir.resolve("core.properties")
         Files.writeString(
             propsFile,

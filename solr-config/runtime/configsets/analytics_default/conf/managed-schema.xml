@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<schema name="endeca_default" version="1.7">
+<schema name="analytics_default" version="1.7">
   <uniqueKey>id</uniqueKey>
 
   <!-- Core required & rollup fields -->
@@ -9,7 +9,7 @@
   <field name="rollup_id" type="string" indexed="true" stored="true" multiValued="false" docValues="true" uninvertible="false"/>
   <field name="_text_" type="text_general" indexed="true" stored="false" multiValued="true"/>
 
-  <!-- Endeca-style dynamic fields: all facet/measure fields use off-heap docValues -->
+  <!-- Dynamic fields: all facet/measure fields use off-heap docValues -->
   <dynamicField name="dim_*"  type="string"       indexed="true" stored="true" docValues="true" multiValued="true"  uninvertible="false"/>
   <dynamicField name="hier_*" type="string"       indexed="true" stored="true" docValues="true" multiValued="true"  uninvertible="false"/>
   <dynamicField name="num_*"  type="pdouble"      indexed="true" stored="true" docValues="true" multiValued="false" uninvertible="false"/>

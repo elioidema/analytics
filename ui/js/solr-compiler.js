@@ -269,7 +269,7 @@ export function compileSolrQuery(dashboard, state) {
 }
 
 /**
- * Lightweight Endeca-style Typeahead query returning matching dimension refinements
+ * Lightweight Typeahead query returning matching dimension refinements
  * AND top product titles in a single fast Solr call.
  */
 export function compileTypeaheadQuery(dashboard, term) {
