@@ -144,7 +144,7 @@ export function compileSolrQuery(dashboard, state) {
         sort: cf.sort_by || "count desc",
         facet: subFacet,
       };
-      if (state.filters?.[cf.field]?.length) {
+      if (ch.exclude_self && state.filters?.[cf.field]?.length) {
         obj.domain = { excludeTags: cf.field };
       }
       facet[key] = obj;
