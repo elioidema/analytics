@@ -101,6 +101,12 @@ export function YamlEditorDrawer({
     }
     initialTextRef.current = initial;
     setText(initial);
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.scrollTop = 0;
+        textareaRef.current.scrollLeft = 0;
+      }
+    });
   }, [target, dashboard, flowYamlText]);
 
   const syncEditorMetrics = useCallback(() => {
@@ -364,6 +370,7 @@ export function YamlEditorDrawer({
   };
 
   const handleKeyUp = (e) => {
+    setScrollPos({ top: e.target.scrollTop, left: e.target.scrollLeft });
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
       if (ac && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
       updateAutocomplete(e.target.value, e.target.selectionStart);
@@ -371,6 +378,7 @@ export function YamlEditorDrawer({
   };
 
   const handleCursorClick = (e) => {
+    setScrollPos({ top: e.target.scrollTop, left: e.target.scrollLeft });
     updateAutocomplete(e.target.value, e.target.selectionStart, { force: true });
   };
 
