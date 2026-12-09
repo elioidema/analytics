@@ -74,7 +74,7 @@ Everything splits into **two cleanly separated folders**: upgrade `engine/` with
 | **`projects/<name>/flow/`** | `flow.yaml` ingestion & field mapping config, optional source files (`sources/`), project-local JDBC drivers (`drivers/`), and optional compiled Java transforms. |
 | **`projects/<name>/dashboards/`** | Hot-reloaded `.yaml` / `.json` front-end dashboard definitions (add as many views per project as you want). |
 
-Adjust default port (`8080`), JVM heap (`3g`), or relative `projects/` location in `engine/config.yaml`.
+Adjust default port (`8080`), JVM heap (`3g`), default `currency` (`USD`, `EUR`, `GBP`, etc.) / `locale`, or relative `projects/` location in `engine/config.yaml`.
 
 ---
 
@@ -90,13 +90,13 @@ Adjust default port (`8080`), JVM heap (`3g`), or relative `projects/` location 
 ![Stacked Time-Series Chart and Cross-Tab Matrix](docs/images/stacked-chart.png)
 
 ### Live In-Browser YAML Editor
-Click **`YAML`** on any component (KPIs, facet, chart, pivot, or table), or **`Dashboard YAML`** / **`Dataset YAML`** in the top bar:
+Click the **pencil icon** on any component (KPIs, facet, chart, pivot, or table), or open **Dashboard YAML** / **Dataset YAML** from the top-right `⋮` menu:
 
 ![Interactive YAML Editor with Schema Field Picker and Quick Add](docs/images/yaml-editor.png)
 
 - **Schema Field Picker**: Auto-discovers all indexed fields from Solr (`/admin/luke`) as color-coded clickable chips that insert right at your cursor.
-- **`+ Facet` / `+ Chart` / `+ Pivot`**: Generates ready-to-edit YAML templates pre-wired to your project's fields.
-- **Apply Live, Download, or Save to File**: Test edits live against your dataset immediately (`Ctrl+Enter`), revert with **`Reset`**, **`Download YAML`** in any browser, or **`Save to File`** directly back to disk (Chrome/Edge File System Access API).
+- **`+ Facet` / `+ Chart` / `+ Pivot`**: Available in **Dashboard YAML** to generate ready-to-edit YAML templates pre-wired to your project's fields.
+- **Auto-Apply on Close, Download, or Save to File**: Edits apply live automatically when closing the drawer (`Esc`, backdrop click, or `Ctrl+Enter`), or click **`Discard`** to cancel. In **Dashboard YAML** and **Dataset YAML**, use **`Reset`**, **`Download YAML`**, or **`Save to File`** directly back to disk (Chrome/Edge File System Access API).
 - **Dataset Mapping (`flow.yaml`)**: Inspect, validate, and save `projects/<name>/flow/flow.yaml` from the same drawer while raw `sources/` and `data/` stay blocked (`403`) over HTTP.
 
 ---
@@ -225,11 +225,12 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 <details>
 <summary><strong>Dashboard YAML Quick Reference (<code>dashboards/*.yaml</code>)</strong></summary>
 
-- **`kpis`**: `expr` (`count()`, `sum()`, `avg()`, `min()`, `max()`, `percentile(f, 95)`, `hll(f)`) or `derived` (`sum(num_profit) / sum(num_revenue)`). Formats: `integer`, `number`, `currency`, `percent`, `date`.
+- **Currency & locale**: Set top-level `currency: EUR` (any ISO 4217 code such as `EUR`, `USD`, `GBP`) and optional `locale: nl-NL` in a dashboard YAML, or set a global default in `engine/config.yaml`.
+- **`kpis`**: `expr` (`count()`, `sum()`, `avg()`, `min()`, `max()`, `percentile(f, 95)`, `distinct(f)` / `count_distinct(f)` / `hll(f)`, `exact_distinct(f)`) or `derived` (`sum(num_profit) / sum(num_revenue)`). Formats: `integer`, `number`, `currency`, `percent`, `date`.
 - **`presets`**: Quick-view filter buttons (`{ id, label, q?, filters?, hierFilter?, rangeFilters?, rollup?, sort? }`).
 - **`curation`**: Declarative `synonyms` (`anc: "noise cancelling"`), `default_filters`, `boost_queries`, and `pin_ids`.
 - **`facets`**: `type: terms | hierarchy | range | date_range`, `multi_select: OR | AND`, `metric`, `sort_by: metric_desc | count_desc`, `searchable: true`, `limit`.
-- **`charts`**: `type: line | bar | horizontal_bar | pie | donut | stacked_bar | stacked_area`, optional `stack_by: { field, limit }`, optional `exclude_self: true`.
+- **`charts`**: `type: line | bar | horizontal_bar | pie | donut | stacked_bar | stacked_area`, optional `stack_by: { field, limit }`, optional `exclude_self: true`. Insert `- type: newline` between chart entries to force a new row.
 - **`pivots`**: 2D cross-tab heatmap matrices (`rows`, `cols`, `metrics` switcher).
 - **`records_table`**: `page_size`, `default_sort`, and `columns` (also drives **Export CSV** columns).
 
