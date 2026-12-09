@@ -5,7 +5,9 @@ language: en
 currency: USD
 default_search:
   fields: ["txt_landing_page^2", "_text_"]
-  placeholder: "Search landing pages, sources, or campaigns (e.g. blog, pricing, Google)..."
+  placeholder:
+    en: "Search landing pages, sources, or campaigns (e.g. blog, pricing, Google)..."
+    nl: "Zoek landingspagina's, bronnen of campagnes (bijv. blog, pricing, Google)..."
 presets:
   - { id: organic_search, label: "Organic Search", hierFilter: { hier_source: "0/Organic Search" } }
   - { id: paid_cpc,       label: "Paid Search (CPC)", filters: { dim_medium: ["cpc"] } }
@@ -14,7 +16,9 @@ default_rollup:
   enabled: false
   field: rollup_id
   sort: "int_pageviews desc"
-  label: "Roll up by Visitor"
+  label:
+    en: "Roll up by Visitor"
+    nl: "Groeperen op bezoeker"
 
 kpis:
   - { id: sessions,        label: "Sessions",          expr: "count()", format: integer }

@@ -4,7 +4,9 @@ description: Product-level (SKU) rolled-up exploration with Brand × Region reve
 currency: USD
 default_search:
   fields: ["txt_title^3", "_text_"]
-  placeholder: "Search SKUs, brands, or aliases (e.g. anc, vac)..."
+  placeholder:
+    en: "Search SKUs, brands, or aliases (e.g. anc, vac)..."
+    nl: "Zoek producten, merken of synoniemen (bijv. anc, vac)..."
 curation:
   synonyms:
     anc: "noise cancelling"
@@ -13,7 +15,9 @@ default_rollup:
   enabled: true
   field: rollup_id
   sort: "num_revenue desc"
-  label: "Roll up by Product (SKU)"
+  label:
+    en: "Roll up by Product (SKU)"
+    nl: "Groeperen op product (SKU)"
 
 kpis:
   - { id: sku_count,     label: "Rolled-Up SKUs", expr: "count()",                  format: integer }

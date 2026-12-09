@@ -5,12 +5,16 @@ language: en
 currency: USD
 default_search:
   fields: ["txt_landing_page^2", "_text_"]
-  placeholder: "Search pages or sources (e.g. pricing, docs, GitHub)..."
+  placeholder:
+    en: "Search pages or sources (e.g. pricing, docs, GitHub)..."
+    nl: "Zoek pagina's of bronnen (bijv. pricing, docs, GitHub)..."
 default_rollup:
   enabled: true
   field: rollup_id
   sort: "num_revenue desc"
-  label: "Roll up by Visitor"
+  label:
+    en: "Roll up by Visitor"
+    nl: "Groeperen op bezoeker"
 
 kpis:
   - { id: visitors,      label: "Rolled-Up Visitors", expr: "count()", format: integer }

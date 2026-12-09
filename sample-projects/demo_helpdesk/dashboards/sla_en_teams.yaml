@@ -5,12 +5,16 @@ language: nl
 currency: EUR
 default_search:
   fields: ["txt_subject^3", "txt_description^2", "_text_"]
-  placeholder: "Zoek meldingen op trefwoord (bijv. webhook, timeout, Excel)..."
+  placeholder:
+    en: "Search tickets by keyword (e.g. webhook, timeout, Excel)..."
+    nl: "Zoek meldingen op trefwoord (bijv. webhook, timeout, Excel)..."
 default_rollup:
   enabled: true
   field: rollup_id
   sort: "num_resolution_hours desc"
-  label: "Groeperen op klantaccount"
+  label:
+    en: "Roll up by Account"
+    nl: "Groeperen op klantaccount"
 
 kpis:
   - { id: accounts,       label: "Getroffen accounts",  expr: "count()", format: integer }

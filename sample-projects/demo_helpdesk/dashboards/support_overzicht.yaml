@@ -5,7 +5,9 @@ language: nl
 currency: EUR
 default_search:
   fields: ["txt_subject^3", "txt_description^2", "_text_"]
-  placeholder: "Zoek in onderwerp en melding (bijv. SSO, factuur, VPN, 2FA)..."
+  placeholder:
+    en: "Search ticket subjects & descriptions (e.g. SSO, factuur, VPN, 2FA)..."
+    nl: "Zoek in onderwerp en melding (bijv. SSO, factuur, VPN, 2FA)..."
 curation:
   synonyms:
     2fa: "tweefactorauthenticatie"
@@ -19,7 +21,9 @@ default_rollup:
   enabled: false
   field: rollup_id
   sort: "num_resolution_hours desc"
-  label: "Groeperen op klantaccount"
+  label:
+    en: "Roll up by Account"
+    nl: "Groeperen op klantaccount"
 
 kpis:
   - { id: total_tickets,   label: "Tickets",            expr: "count()", format: integer }
