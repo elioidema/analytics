@@ -154,11 +154,13 @@ val distBundle by tasks.registering {
             )
         }
 
-        // 5. Copy zero-build ESM UI
+        // 5. Copy zero-build ESM UI (excluding dev test suite)
         val uiDest = engineDir.resolve("ui")
         uiDest.deleteRecursively()
         copy {
-            from(layout.projectDirectory.dir("ui"))
+            from(layout.projectDirectory.dir("ui")) {
+                exclude("test/**")
+            }
             into(uiDest)
         }
 

@@ -1,0 +1,183 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  normalizeSolrExpr,
+  createInitialState,
+  hasActiveNavigationFilters,
+  compileSolrQuery,
+  compileTypeaheadQuery,
+  buildCsvExportParams,
+  parseSolrResponse,
+} from "../js/solr-compiler.js";
+import { getFormatOptions } from "../js/metrics.js";
+
+const sampleDashboard = {
+  id: "test_dash",
+  title: "Test Dashboard",
+  currency: "EUR",
+  default_search: { fields: ["txt_title^3", "_text_"] },
+  curation: {
+    synonyms: { anc: "noise cancelling" },
+    default_filters: ["bool_active:true"],
+    pin_ids: ["PIN-1"],
+  },
+  default_rollup: { enabled: false, field: "rollup_id", sort: "num_revenue desc" },
+  kpis: [
+    { id: "orders", label: "Orders", expr: "count()", format: "integer" },
+    { id: "rev", label: "Revenue", expr: "sum(num_revenue)", format: "currency" },
+    { id: "buyers", label: "Buyers", expr: "distinct(dim_customer_id)", format: "integer" },
+    { id: "margin", label: "Margin", derived: "sum(num_profit) / sum(num_revenue)", format: "percent" },
+  ],
+  facets: [
+    { field: "dim_brand", label: "Brand", metric: "sum(num_revenue)" },
+    { field: "hier_category", label: "Category", type: "hierarchy", metric: "sum(num_revenue)" },
+    { field: "num_price", label: "Price", type: "range", start: 0, end: 1000, gap: 500 },
+    { field: "num_qty", label: "Qty", type: "range", start: 0, end: 10, gap: 5, format: "integer" },
+  ],
+  charts: [
+    {
+      id: "monthly",
+      title: "Monthly",
+      type: "stacked_bar",
+      facet: { field: "dt_order_date", type: "date_range", start: "2025-01-01T00:00:00Z", end: "2026-01-01T00:00:00Z", gap: "+1MONTH" },
+      stack_by: { field: "dim_channel", limit: 4 },
+      metrics: [{ id: "revenue", expr: "sum(num_revenue)", format: "currency" }],
+    },
+    { type: "newline" },
+    {
+      id: "brands",
+      title: "Brands",
+      type: "bar",
+      exclude_self: true,
+      facet: { field: "dim_brand", type: "terms", limit: 5 },
+      metrics: [{ id: "u", expr: "count_distinct(dim_customer_id)", format: "integer" }],
+    },
+  ],
+  pivots: [
+    {
+      id: "rx",
+      title: "Brand x Channel",
+      rows: { field: "dim_brand", limit: 5 },
+      cols: { field: "dim_channel", limit: 4 },
+      metrics: [
+        { id: "rev", expr: "sum(num_revenue)", format: "currency" },
+        { id: "u", expr: "exact_distinct(dim_customer_id)", format: "integer" },
+      ],
+    },
+  ],
+  records_table: {
+    page_size: 20,
+    default_sort: "num_revenue desc",
+    columns: [
+      { field: "txt_title", label: "Product" },
+      { field: "num_revenue", label: "Revenue", format: "currency" },
+    ],
+  },
+};
+
+test("normalizeSolrExpr translates friendly distinct aliases while preserving native Solr syntax", () => {
+  assert.equal(normalizeSolrExpr("distinct(dim_customer_id)"), "hll(dim_customer_id)");
+  assert.equal(normalizeSolrExpr("count_distinct(dim_customer_id)"), "hll(dim_customer_id)");
+  assert.equal(normalizeSolrExpr("DISTINCT(dim_brand)"), "hll(dim_brand)");
+  assert.equal(normalizeSolrExpr("exact_distinct(dim_brand)"), "unique(dim_brand)");
+  assert.equal(normalizeSolrExpr("hll(dim_customer_id)"), "hll(dim_customer_id)");
+  assert.equal(normalizeSolrExpr("sum(num_revenue)"), "sum(num_revenue)");
+});
+
+test("compileSolrQuery handles synonyms, implicit OR facets, hierarchy prefix, baseline, distinct(), and newline breaks", () => {
+  const state = createInitialState(sampleDashboard, {
+    q: "anc",
+    filters: { dim_brand: ["Sony", "Bose"] },
+    hierFilter: { hier_category: "0/Electronics" },
+    rangeFilters: { num_price: { start: 500, end: 1000, inclusive: true } },
+    rollup: true,
+  });
+  assert.equal(hasActiveNavigationFilters(state), true);
+
+  const { solrPayload, derivedMap } = compileSolrQuery(sampleDashboard, state);
+  assert.ok(solrPayload.query.includes("noise cancelling"), "Synonym should expand");
+  assert.equal(solrPayload.params.defType, "edismax");
+  assert.equal(solrPayload.params.hl, true);
+  assert.ok(solrPayload.params.bq.some((q) => q.includes('id:"PIN-1"^10000')));
+  assert.ok(solrPayload.params.fq.includes("bool_active:true"));
+  assert.ok(solrPayload.params.fq.some((f) => f.includes('{!tag=dim_brand}dim_brand:("Sony" OR "Bose")')));
+  assert.ok(solrPayload.params.fq.some((f) => f.includes('{!tag=num_price}num_price:[500 TO 1000]')));
+  assert.ok(solrPayload.params.fq.some((f) => f.includes("{!collapse field=rollup_id")));
+
+  // Facets & KPIs
+  assert.equal(solrPayload.facet.kpi_buyers, "hll(dim_customer_id)");
+  assert.ok(solrPayload.facet.__baseline, "Filtered state should emit __baseline facet for share-of-total");
+  assert.deepEqual(solrPayload.facet.f_dim_brand.domain, { excludeTags: "dim_brand" });
+  assert.equal(solrPayload.facet.f_hier_category.prefix, "1/Electronics/");
+  assert.equal(solrPayload.facet.f_hier_category.domain, undefined);
+
+  // Charts & Pivots
+  assert.equal(solrPayload.facet.c_undefined, undefined, "type: newline must not emit a Solr facet");
+  assert.equal(solrPayload.facet.c_brands.facet.u, "hll(dim_customer_id)");
+  assert.deepEqual(solrPayload.facet.c_brands.domain, { excludeTags: "dim_brand" });
+  assert.equal(solrPayload.facet.p_rx.facet.u, "unique(dim_customer_id)");
+  assert.ok(derivedMap.margin);
+});
+
+test("compileTypeaheadQuery and buildCsvExportParams include implicit terms facets and filters", () => {
+  const ta = compileTypeaheadQuery(sampleDashboard, "son");
+  assert.equal(ta.query, "son*");
+  assert.deepEqual(ta.params["facet.field"], ["dim_brand"]);
+
+  const state = createInitialState(sampleDashboard, { q: "anc", filters: { dim_brand: ["Sony"] } });
+  const csvParams = buildCsvExportParams(sampleDashboard, state, 1000);
+  assert.equal(csvParams.get("wt"), "csv");
+  assert.equal(csvParams.get("rows"), "1000");
+  assert.equal(csvParams.get("fl"), "txt_title,num_revenue");
+  assert.ok(csvParams.get("q").includes("noise cancelling"));
+  assert.ok(csvParams.getAll("fq").some((f) => f.includes('dim_brand:("Sony")')));
+});
+
+test("parseSolrResponse computes KPIs, shareOfTotal, EUR range labels, newline charts, and 2D pivots", () => {
+  const state = createInitialState(sampleDashboard, { filters: { dim_brand: ["Sony"] } });
+  const { derivedMap } = compileSolrQuery(sampleDashboard, state);
+  const eur = getFormatOptions(sampleDashboard);
+
+  const parsed = parseSolrResponse(
+    sampleDashboard,
+    {
+      responseHeader: { QTime: 12 },
+      response: { numFound: 50, docs: [{ id: "1", txt_title: "Sony XM5" }] },
+      facets: {
+        kpi_rev: 2500,
+        kpi_buyers: 20,
+        kpi_margin__l: 750,
+        kpi_margin__r: 2500,
+        __baseline: { count: 200, kpi_rev: 10000 },
+        f_dim_brand: { numBuckets: 2, buckets: [{ val: "Sony", count: 50, m: 2500 }] },
+        f_hier_category: { numBuckets: 1, buckets: [{ val: "1/Electronics/Audio", count: 50, m: 2500 }] },
+        f_num_price: { buckets: [{ val: 0, count: 10 }, { val: 500, count: 40 }] },
+        f_num_qty: { buckets: [{ val: 0, count: 50 }] },
+        c_monthly: {
+          buckets: [
+            { val: "2025-01-01T00:00:00Z", count: 10, revenue: 500, __stack: { buckets: [{ val: "Online", count: 10, v: 500 }] } },
+          ],
+        },
+        c_brands: { buckets: [{ val: "Sony", count: 50, u: 20 }] },
+        p_rx: {
+          buckets: [
+            { val: "Sony", count: 50, rev: 2500, u: 20, cols: { buckets: [{ val: "Online", count: 50, rev: 2500, u: 20 }] } },
+          ],
+        },
+      },
+    },
+    derivedMap,
+    state,
+    eur
+  );
+
+  assert.equal(parsed.kpis.find((k) => k.id === "orders").shareOfTotal, 0.25);
+  assert.equal(parsed.kpis.find((k) => k.id === "rev").shareOfTotal, 0.25);
+  assert.equal(parsed.kpis.find((k) => k.id === "margin").value, 0.3);
+  assert.equal(parsed.facets.find((f) => f.def.field === "hier_category").buckets[0].label, "Audio");
+  assert.equal(parsed.facets.find((f) => f.def.field === "num_price").buckets[0].label, "€0 – €500");
+  assert.equal(parsed.facets.find((f) => f.def.field === "num_qty").buckets[0].label, "0 – 5");
+  assert.equal(parsed.charts[1].isNewline, true);
+  assert.deepEqual(parsed.charts[0].stackSeries, ["Online"]);
+  assert.equal(parsed.pivots[0].rows[0].cells.Online.metrics.rev, 2500);
+});
