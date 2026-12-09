@@ -15,7 +15,7 @@ val distRoot = layout.buildDirectory.dir("dist/facetdash")
 
 allprojects {
     group = "com.facetdash"
-    version = "0.1.0"
+    version = "0.1.0-alpha.1"
 
     repositories {
         mavenCentral()
@@ -184,6 +184,7 @@ val distZip by tasks.registering(Zip::class) {
     description = "Packages the portable facetdash/ folder into a zip archive."
     dependsOn(distBundle)
     archiveBaseName.set("facetdash")
+    archiveVersion.set(project.version.toString())
     destinationDirectory.set(layout.buildDirectory.dir("distributions"))
     into("facetdash") {
         from(distRoot) {
