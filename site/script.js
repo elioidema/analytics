@@ -2,7 +2,11 @@
 document.querySelectorAll("[data-showcase-tab]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const target = btn.getAttribute("data-showcase-tab");
-    document.querySelectorAll("[data-showcase-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll("[data-showcase-tab]").forEach((b) => {
+      const isActive = b === btn;
+      b.classList.toggle("active", isActive);
+      b.setAttribute("aria-selected", String(isActive));
+    });
     document.querySelectorAll("[data-showcase-panel]").forEach((p) => {
       p.classList.toggle("active", p.getAttribute("data-showcase-panel") === target);
     });

@@ -3,217 +3,147 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FacetDash — Portable Faceted Search &amp; Analytics, Powered by Apache Solr</title>
-  <meta name="description" content="Explore millions of rows with multi-select facets, real-time SUM/AVG/P95/HLL aggregations, 2D heatmaps, and a live in-browser YAML editor. One portable folder. JDK 21 only." />
+  <title>FacetDash — Faceted Search and Dashboards for Local Data</title>
+  <meta name="description" content="Index CSV, JSONL, or SQL data into Apache Solr and explore it through YAML-defined faceted dashboards. Runs in a single Java 21 process." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
 
-  <!-- Top Navigation -->
-  <header class="nav">
-    <div class="container nav-inner">
-      <a class="logo" href="#">
-        <img src="favicon.svg" alt="FacetDash logo" />
-        <span>FacetDash</span>
-      </a>
-      <nav class="nav-links">
-        <a class="hide-sm" href="#showcase">Showcase</a>
-        <a class="hide-sm" href="#features">Features</a>
-        <a class="hide-sm" href="#architecture">Architecture</a>
-        <a class="hide-sm" href="#quickstart">Quick Start</a>
-        <a class="nav-cta" href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">GitHub</a>
-      </nav>
-    </div>
-  </header>
+  <div class="sun-top">
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="logo" href="#">
+          <img src="favicon.svg" alt="FacetDash" />
+          <span>FacetDash</span>
+        </a>
+        <nav class="nav-links">
+          <a class="hide-sm" href="#overview">Overview</a>
+          <a class="hide-sm" href="#layout">Layout</a>
+          <a class="hide-sm" href="#quickstart">Quick start</a>
+          <a class="hide-sm" href="#benchmarks">Benchmarks</a>
+          <a href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">GitHub ↗</a>
+        </nav>
+      </div>
+    </header>
 
-  <!-- Hero -->
-  <section class="hero">
+    <section class="hero">
+      <div class="container">
+        <h1>Faceted search and dashboards for local data.</h1>
+        <p class="hero-sub">
+          FacetDash indexes CSV, JSONL, or SQL tables into Apache Solr and serves a browser UI for
+          filtering, grouping, and charting. It runs in a single Java 21 process, configured with plain YAML files.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#quickstart">Quick start</a>
+          <a class="btn btn-secondary" href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">Source on GitHub</a>
+        </div>
+
+        <div class="viewer" id="screenshots">
+          <div class="tabs" role="tablist">
+            <button class="tab-btn active" role="tab" aria-selected="true" data-showcase-tab="explorer">Explorer</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="editor">YAML editor</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="rollups">SKU rollups &amp; matrix</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="stacked">Filtered charts</button>
+          </div>
+
+          <div class="showcase-panel active" data-showcase-panel="explorer">
+            <figure class="shot">
+              <img src="assets/sales-explorer.png" alt="FacetDash Explorer showing multi-select facets, KPIs, charts, and a region by channel cross-tab" />
+              <figcaption>Multi-select facets, hierarchy drill-down, KPI share of total, charts, and a clickable cross-tab table on 5M retail rows.</figcaption>
+            </figure>
+          </div>
+
+          <div class="showcase-panel" data-showcase-panel="editor">
+            <figure class="shot">
+              <img src="assets/yaml-editor.png" alt="In-browser YAML editor drawer with clickable indexed fields" />
+              <figcaption>Edit any widget, the full dashboard YAML, or <code>flow.yaml</code> in the browser, insert indexed fields, and save back to disk.</figcaption>
+            </figure>
+          </div>
+
+          <div class="showcase-panel" data-showcase-panel="rollups">
+            <figure class="shot">
+              <img src="assets/brand-deep-dive.png" alt="SKU rollup view with donut chart, bar chart, stacked monthly revenue, and brand by region matrix" />
+              <figcaption>Collapse order rows into distinct SKUs at query time, switch matrix metrics, and click cells to filter both axes.</figcaption>
+            </figure>
+          </div>
+
+          <div class="showcase-panel" data-showcase-panel="stacked">
+            <figure class="shot">
+              <img src="assets/stacked-chart.png" alt="Filtered multi-brand view with stacked monthly revenue chart" />
+              <figcaption>Combine multi-select OR filters with nested Solr JSON facets to render stacked bar or area time-series charts.</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="section" id="overview">
     <div class="container">
-      <div class="eyebrow">Open Source · Pure JVM (JDK 21) · Powered by Apache Solr</div>
-      <h1>Explore 5 Million Rows in <span class="gradient-text">Milliseconds</span>.</h1>
-      <p class="hero-sub">
-        FacetDash turns CSV, JSONL, or SQL databases into lightning-fast faceted search &amp; analytics dashboards.
-        Two copy-and-move folders, one lightweight Jetty server, and an in-browser live YAML editor.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="#quickstart">Get Started in 2 Minutes</a>
-        <a class="btn btn-ghost" href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">View on GitHub →</a>
-      </div>
-
-      <div class="hero-frame">
-        <div class="browser-chrome">
-          <span class="dot dot-r"></span>
-          <span class="dot dot-y"></span>
-          <span class="dot dot-g"></span>
-          <span class="chrome-url">http://localhost:8080/?p=demo_retail&amp;d=sales_explorer.yaml</span>
+      <h2>What it does</h2>
+      <div class="plain-grid">
+        <div>
+          <h3>Two folders: <code>engine/</code> and <code>projects/</code></h3>
+          <p>The runtime lives in <code>engine/</code> and your data, ingestion configs, and dashboards live in <code>projects/</code> using relative paths. Copy a project folder between Windows, Linux, and macOS as-is.</p>
         </div>
-        <img src="assets/sales-explorer.png" alt="FacetDash Explorer UI showing 5M retail rows with multi-select facets, KPI share badges, and charts" />
-      </div>
-    </div>
-  </section>
 
-  <!-- Key Numbers Strip -->
-  <section class="stats-strip">
-    <div class="container stats-grid">
-      <div>
-        <div class="stat-val">37 ms</div>
-        <div class="stat-lbl">p50 multi-select search on 5M rows</div>
-      </div>
-      <div>
-        <div class="stat-val">~72 MB</div>
-        <div class="stat-lbl">Self-contained portable zip bundle</div>
-      </div>
-      <div>
-        <div class="stat-val">JDK 21</div>
-        <div class="stat-lbl">Only host prerequisite (Win/Linux/Mac)</div>
-      </div>
-      <div>
-        <div class="stat-val">0</div>
-        <div class="stat-lbl">Docker, Node.js, or Python needed</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Interactive Product Showcase -->
-  <section class="section" id="showcase">
-    <div class="container">
-      <div class="section-head">
-        <h2>See FacetDash in Action</h2>
-        <p>Every view is driven by a plain YAML file in <code>projects/&lt;name&gt;/dashboards/</code> — edit live in your browser and save straight back to disk.</p>
-      </div>
-
-      <div class="tabs">
-        <button class="tab-btn active" data-showcase-tab="explorer">Guided Navigation &amp; KPIs</button>
-        <button class="tab-btn" data-showcase-tab="editor">Live YAML Editor &amp; Schema Picker</button>
-        <button class="tab-btn" data-showcase-tab="rollups">SKU Rollups &amp; 2D Heatmaps</button>
-        <button class="tab-btn" data-showcase-tab="stacked">Stacked Time-Series</button>
-      </div>
-
-      <div class="showcase-panel active" data-showcase-panel="explorer">
-        <div class="showcase-card">
-          <img src="assets/sales-explorer.png" alt="Guided Navigation and KPI share badges" />
-          <div class="showcase-caption">
-            <strong>Guided Navigation + Instant "% of Total" Share</strong>
-            <span>Multi-select OR/AND facets, hierarchy drill-downs, custom date/price pickers, Quick View presets, and synonym highlighting.</span>
-          </div>
+        <div>
+          <h3>One Jetty process</h3>
+          <p>Apache Solr 9.11, the static Preact + ECharts UI, and read-only project config mounts run in a single JVM on port 8080. Only JDK 21 is required — no Docker, Node.js, or Python.</p>
         </div>
-      </div>
 
-      <div class="showcase-panel" data-showcase-panel="editor">
-        <div class="showcase-card">
-          <img src="assets/yaml-editor.png" alt="In-browser YAML Editor Drawer with Schema Field Picker" />
-          <div class="showcase-caption">
-            <strong>Edit Any Component, Full Dashboard, or <code>flow.yaml</code> Live</strong>
-            <span>Auto-discovered Solr indexed fields (click to insert), + Facet / + Chart / + Pivot templates, Download YAML, and direct Save to File.</span>
-          </div>
+        <div>
+          <h3>CSV, JSONL, and SQL (JDBC)</h3>
+          <p>Load local CSV or JSONL files, or query Postgres, MySQL, Oracle, SQL Server, or BigQuery by placing a JDBC driver JAR in <code>drivers/</code>. Supports incremental watermark updates.</p>
         </div>
-      </div>
 
-      <div class="showcase-panel" data-showcase-panel="rollups">
-        <div class="showcase-card">
-          <img src="assets/brand-deep-dive.png" alt="SKU Rollups, Donut Chart, Horizontal Bar, and 2D Heatmap Matrix" />
-          <div class="showcase-caption">
-            <strong>Dynamic Entity Rollups &amp; Click-to-Cross-Filter Heatmaps</strong>
-            <span>Collapse 5M orders into 25,000 SKUs on the fly, switch matrix metrics (Revenue / SKUs / Avg Price), and click any cell to filter both axes.</span>
-          </div>
+        <div>
+          <h3>Atomic index swap</h3>
+          <p>With <code>mode: swap</code>, ingestion builds into an inactive Solr slot (<code>slot_a</code> / <code>slot_b</code>) and swaps cores when done, keeping dashboards usable while data reloads.</p>
         </div>
-      </div>
 
-      <div class="showcase-panel" data-showcase-panel="stacked">
-        <div class="showcase-card">
-          <img src="assets/stacked-chart.png" alt="Stacked Time-Series Chart and Cross-Tab Matrix" />
-          <div class="showcase-caption">
-            <strong>Nested Solr JSON Facets → Stacked Charts</strong>
-            <span>Visualize composition over time (<code>stacked_bar</code> / <code>stacked_area</code>) powered by single-pass off-heap DocValues.</span>
-          </div>
+        <div>
+          <h3>YAML dashboards</h3>
+          <p>Dashboards are plain YAML files in <code>projects/&lt;name&gt;/dashboards/</code>. Open the YAML drawer on any KPI, facet, chart, or matrix to edit live and write changes back to disk.</p>
+        </div>
+
+        <div>
+          <h3>Search and aggregation together</h3>
+          <p>Use full-text search, typeahead, synonyms, and match highlighting alongside <code>SUM</code>, <code>AVG</code>, <code>P95</code>, distinct counts (<code>HLL</code>), ratios, and CSV export.</p>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- Core Features -->
-  <section class="section section-alt" id="features">
+  <section class="section section-warm" id="layout">
     <div class="container">
-      <div class="section-head">
-        <h2>Built Lean. Engineered for Speed.</h2>
-        <p>No sprawling microservices, no fragile npm build chains, and no vendor lock-in.</p>
-      </div>
-
-      <div class="feature-grid">
-        <div class="feature-card">
-          <div class="feature-icon">📦</div>
-          <h3>Two-Folder Movability</h3>
-          <p>Keep software in <code>engine/</code> and all user projects in <code>projects/</code> with strictly relative paths. Copy or zip any project across Windows, Linux, or macOS.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">⚡</div>
-          <h3>Single Jetty Webserver</h3>
-          <p>Apache Solr 9.11, the offline Preact + ECharts Explorer UI, and read-only dashboard mounts run in one JVM on one port — zero CORS and minimal RAM.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">🔌</div>
-          <h3>CSV, JSONL &amp; SQL (JDBC)</h3>
-          <p>Stream CSV globs, nested JSONL, or any SQL database (Postgres, MySQL, BigQuery, Oracle, SQL Server) via drop-in JDBC driver JARs with incremental watermark sync.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">🔄</div>
-          <h3>Zero-Downtime Atomic SWAP</h3>
-          <p><code>mode: swap</code> builds fresh indices in an inactive slot (<code>slot_a</code> ↔ <code>slot_b</code>) and flips live traffic atomically via Solr CoreAdmin SWAP.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">✏️</div>
-          <h3>Live YAML Editor</h3>
-          <p>Click <code>YAML</code> on any KPI, facet, chart, pivot, or table to tweak it live, inspect <code>flow.yaml</code>, insert schema fields in one click, and save back to disk.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">🔍</div>
-          <h3>Search + Analytics Unified</h3>
-          <p>Combine full-text BM25 relevance, typeahead, YAML synonym curation, and <code>&lt;mark&gt;</code> highlighting with <code>SUM</code>, <code>AVG</code>, <code>P95</code>, <code>HLL</code>, ratios, and 1-click CSV export.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Architecture -->
-  <section class="section" id="architecture">
-    <div class="container">
-      <div class="section-head">
-        <h2>Simple, Transparent Architecture</h2>
-        <p>Upgrade <code>engine/</code> independently without touching your data, flows, or dashboards in <code>projects/</code>.</p>
-      </div>
+      <h2>Folder layout</h2>
+      <p class="section-intro">Upgrade <code>engine/</code> without changing your data, flows, or dashboards inside <code>projects/</code>.</p>
       <div class="arch-wrap">
-        <img src="assets/architecture.svg" alt="FacetDash Portable Two-Folder Architecture Diagram" />
+        <img src="assets/architecture.svg" alt="Diagram showing browser connecting to Jetty in engine/ and project folders in projects/" />
       </div>
     </div>
   </section>
 
-  <!-- Quick Start & Ingestion Examples -->
-  <section class="section section-dark" id="quickstart">
+  <section class="section" id="quickstart">
     <div class="container">
-      <div class="section-head">
-        <h2>Up and Running in 2 Minutes</h2>
-        <p>All you need is JDK 21. Build from source or unzip <code>facetdash.zip</code> and start exploring.</p>
-      </div>
+      <h2>Quick start</h2>
+      <p class="section-intro">Requires JDK 21 (plus Gradle if building from source; the release zip is ~72 MB).</p>
 
       <div class="code-grid">
         <div class="code-box">
           <div class="code-bar">
-            <span>Quick Start (Windows / Linux / macOS)</span>
+            <span>Run the demo (Windows / Linux / macOS)</span>
             <button class="copy-btn" data-copy-btn>Copy</button>
           </div>
-          <pre class="code-pre"># 1. Build the portable bundle
+          <pre class="code-pre"># 1. Build the bundle
 gradle distBundle
 
-# 2. Start unified Jetty (Solr + Explorer UI on :8080)
+# 2. Start Jetty (Solr + UI on :8080)
 ./build/dist/facetdash/engine/bin/start.sh   # or start.cmd
 
-# 3. Generate 100k demo rows (or 5,000,000) &amp; ingest
+# 3. Generate 100k demo rows (or 5,000,000) and ingest
 ./build/dist/facetdash/engine/bin/flow.sh generate demo_retail --rows 100000
 ./build/dist/facetdash/engine/bin/flow.sh run demo_retail
 
@@ -278,40 +208,38 @@ mapping:
     </div>
   </section>
 
-  <!-- 5M-Row Benchmark -->
-  <section class="section section-alt">
+  <section class="section section-warm" id="benchmarks">
     <div class="container">
-      <div class="section-head">
-        <h2>Measured on 5,000,000 Rows (Single Laptop JVM, <code>-Xmx3g</code>)</h2>
-        <p>Columnar off-heap DocValues keep index size compact (<strong>0.98 GB</strong>) and faceted analytics snappy.</p>
-      </div>
-      <div class="bench-card">
+      <h2>Benchmarks</h2>
+      <p class="section-intro">Measured on a single laptop JVM (<code>-Xmx3g</code>) with 5,000,000 indexed retail rows (0.98 GB index on disk using off-heap DocValues).</p>
+
+      <div class="table-wrap">
         <table class="bench-table">
           <thead>
             <tr>
-              <th>Workload (5,000,000 indexed retail orders)</th>
-              <th class="num">Matching Rows</th>
+              <th>Query</th>
+              <th class="num">Matches</th>
               <th class="num">Warm p50</th>
               <th class="num">Warm p95</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Full-text search + Multi-Select OR (<code>excludeTags</code>) + Metric-Sorted Facets</td>
+              <td>Full-text search + multi-select OR (<code>excludeTags</code>) + metric-sorted facets</td>
               <td class="num">39,540</td>
-              <td class="num"><span class="pill-fast">36.9 ms</span></td>
+              <td class="num"><strong>36.9 ms</strong></td>
               <td class="num">50.3 ms</td>
             </tr>
             <tr>
-              <td>Search + <code>percentile(95)</code> + SKU Rollup Collapse + Facets</td>
+              <td>Search + <code>percentile(95)</code> + SKU rollup collapse + facets</td>
               <td class="num">3,065 SKUs</td>
-              <td class="num"><span class="pill-fast">43.1 ms</span></td>
+              <td class="num"><strong>43.1 ms</strong></td>
               <td class="num">63.5 ms</td>
             </tr>
             <tr>
-              <td>Hierarchy Drill-Down + Price Range + 24-Month Date Histogram</td>
+              <td>Hierarchy drill-down + price range + 24-month date histogram</td>
               <td class="num">335,445</td>
-              <td class="num"><span class="pill-fast">115.6 ms</span></td>
+              <td class="num"><strong>115.6 ms</strong></td>
               <td class="num">127.1 ms</td>
             </tr>
           </tbody>
@@ -320,23 +248,19 @@ mapping:
     </div>
   </section>
 
-  <!-- Footer -->
   <footer class="footer">
     <div class="container">
       <div class="footer-inner">
-        <div class="logo">
-          <img src="favicon.svg" alt="FacetDash" />
-          <span>FacetDash</span>
-        </div>
-        <div style="display:flex; gap:20px; flex-wrap:wrap;">
-          <a href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">GitHub Repository</a>
-          <a href="https://github.com/elioidema/facetdash#readme" target="_blank" rel="noopener">Documentation</a>
-          <a href="#quickstart">Quick Start</a>
+        <span>FacetDash</span>
+        <div class="footer-links">
+          <a href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/elioidema/facetdash#readme" target="_blank" rel="noopener">README</a>
+          <a href="#quickstart">Quick start</a>
         </div>
       </div>
-      <div class="trademark-note">
-        FacetDash is an independent open-source project powered by Apache Solr. Apache, Apache Solr, and Apache ECharts are trademarks of the Apache Software Foundation.
-      </div>
+      <p class="trademark-note">
+        FacetDash is an independent open-source project built on Apache Solr. Apache, Apache Solr, and Apache ECharts are trademarks of the Apache Software Foundation.
+      </p>
     </div>
   </footer>
 
