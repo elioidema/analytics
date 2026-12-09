@@ -1,0 +1,68 @@
+id: live_edits
+title: Wikimedia Live Recent Changes (Real-Time Stream)
+description: Near-real-time JSONL stream of global Wikipedia, Wikidata, and Wikimedia Commons edits
+language: en
+currency: USD
+default_search:
+  fields: ["txt_title^3", "txt_comment^2", "_text_"]
+  placeholder:
+    en: "Search page titles, edit summaries, wikis, or users..."
+    nl: "Zoek paginatitels, bewerkingssamenvattingen, wiki's of gebruikers..."
+presets:
+  - { id: human_edits, label: "Human Edits",       filters: { bool_bot: ["false"], dim_event_type: ["edit"] } }
+  - { id: en_wiki,     label: "English Wikipedia", filters: { dim_wiki: ["enwiki"] } }
+  - { id: nl_wiki,     label: "Dutch Wikipedia",   filters: { dim_wiki: ["nlwiki"] } }
+  - { id: new_pages,   label: "New Pages",         filters: { dim_event_type: ["new"] } }
+kpis:
+  - { id: total_events,   label: "Events",          expr: "count(1)", format: integer }
+  - { id: unique_editors, label: "Unique Editors",  expr: "distinct(dim_user)", format: integer }
+  - { id: active_wikis,   label: "Active Wikis",    expr: "distinct(dim_wiki)", format: integer }
+  - { id: net_bytes,      label: "Net Bytes Delta", expr: "sum(num_bytes_delta)", format: integer }
+  - { id: avg_length,     label: "Avg Page Bytes",  expr: "avg(int_new_length)", format: integer }
+facets:
+  - { field: hier_wiki,      label: "Server › Type", type: hierarchy, limit: 20, sort_by: count_desc }
+  - { field: dim_wiki,       label: "Wiki",          limit: 15, searchable: true, sort_by: count_desc }
+  - { field: dim_event_type, label: "Event Type",    limit: 8,  sort_by: count_desc }
+  - { field: bool_bot,       label: "Bot",           limit: 4,  sort_by: count_desc }
+  - { field: bool_minor,     label: "Minor Edit",    limit: 4,  sort_by: count_desc }
+  - { field: dim_user,       label: "Editor",        limit: 12, searchable: true, sort_by: count_desc }
+charts:
+  - id: top_wikis
+    title: Top 10 Active Wikis
+    type: horizontal_bar
+    facet: { field: dim_wiki, type: terms, limit: 10, sort_by: "count desc" }
+    metrics:
+      - { id: events, label: "Events", expr: "count(1)", format: integer }
+  - id: event_types
+    title: Event Type Breakdown
+    type: donut
+    facet: { field: dim_event_type, type: terms, limit: 8, sort_by: "count desc" }
+    metrics:
+      - { id: events, label: "Events", expr: "count(1)", format: integer }
+  - type: newline
+  - id: top_editors
+    title: Top 10 Editors (Humans & Bots)
+    type: bar
+    facet: { field: dim_user, type: terms, limit: 10, sort_by: "count desc" }
+    metrics:
+      - { id: events, label: "Events", expr: "count(1)", format: integer }
+pivots:
+  - id: wiki_x_type
+    title: Top Wikis × Event Type
+    rows: { field: dim_wiki, label: "Wiki", limit: 10 }
+    cols: { field: dim_event_type, label: "Event Type", limit: 6 }
+    metrics:
+      - { id: events,    label: "Events",    expr: "count(1)", format: integer }
+      - { id: net_bytes, label: "Net Bytes", expr: "sum(num_bytes_delta)", format: integer }
+records_table:
+  page_size: 25
+  default_sort: "dt_event_time desc"
+  columns:
+    - { field: dt_event_time,   label: "Time",        format: date }
+    - { field: dim_wiki,        label: "Wiki" }
+    - { field: dim_event_type,  label: "Type" }
+    - { field: dim_user,        label: "Editor" }
+    - { field: txt_title,       label: "Title" }
+    - { field: txt_comment,     label: "Summary" }
+    - { field: num_bytes_delta, label: "Bytes Delta", format: integer }
+    - { field: bool_bot,        label: "Bot" }

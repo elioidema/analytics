@@ -1,0 +1,30 @@
+mode: upsert
+skip_bad_rows: true
+filter: "${meta.id} != ''"
+
+# Streams live Wikipedia & Wikidata edits as JSONL over stdout (zero API key required).
+# Run:  flow run demo_wikimedia_live            (continuous until Ctrl+C)
+#   or: flow run demo_wikimedia_live --max-events 500
+#   or: ./projects/demo_wikimedia_live/flow/sources/fetch_stream.sh | flow run demo_wikimedia_live --stdin --stream
+command:
+  exec: ["java", "sources/StreamWikimedia.java"]
+
+stream:
+  enabled: true
+  flush_interval_ms: 2000
+  flush_batch_size: 100
+
+mapping:
+  id: "${meta.id}"
+  hier_wiki: "hierarchy(server_name, type)"
+  dim_wiki: "${wiki}"
+  dim_server: "${server_name}"
+  dim_event_type: "${type}"
+  dim_user: "${user}"
+  bool_bot: "bool(bot)"
+  bool_minor: "bool(minor)"
+  txt_title: "${title}"
+  txt_comment: "${comment}"
+  num_bytes_delta: "double(length.new) - double(length.old)"
+  int_new_length: "long(length.new)"
+  dt_event_time: "${meta.dt}"
