@@ -6,16 +6,31 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.system.exitProcess
 
+internal class CliExitException(val code: Int, message: String? = null) : RuntimeException(message)
+
 fun main(args: Array<String>) {
+    val code = runCli(args)
+    if (code != 0) exitProcess(code)
+}
+
+internal fun runCli(args: Array<String>): Int {
+    return try {
+        executeCli(args)
+    } catch (e: CliExitException) {
+        e.code
+    }
+}
+
+private fun executeCli(args: Array<String>): Int {
     if (args.isEmpty()) {
         printUsage()
-        exitProcess(1)
+        return 1
     }
 
     val command = args[0].lowercase()
     if (command == "help" || command == "--help" || command == "-h") {
         printUsage()
-        return
+        return 0
     }
     val positional = mutableListOf<String>()
     val options = mutableMapOf<String, String>()
@@ -26,7 +41,7 @@ fun main(args: Array<String>) {
         val a = args[i]
         if (a == "-h" || a == "--help") {
             printUsage()
-            return
+            return 0
         } else if (a.startsWith("--")) {
             val eqIdx = a.indexOf('=')
             if (eqIdx > 0) {
@@ -94,7 +109,7 @@ fun main(args: Array<String>) {
         "validate" -> {
             val project = positional.firstOrNull() ?: fail("Usage: flow validate <project-name> [--file <name.yaml>]")
             val report = ProjectValidator.validate(project, projectsDir.resolve(project), options["file"])
-            if (!report.isValid) exitProcess(1)
+            if (!report.isValid) return 1
         }
         "stats" -> {
             val project = positional.firstOrNull() ?: fail("Usage: flow stats <project-name>")
@@ -152,9 +167,10 @@ fun main(args: Array<String>) {
         else -> {
             System.err.println("Unknown command: $command")
             printUsage()
-            exitProcess(1)
+            return 1
         }
     }
+    return 0
 }
 
 internal fun initProject(projectDir: Path, name: String) {
@@ -333,5 +349,5 @@ private fun printUsage() {
 
 private fun fail(msg: String): Nothing {
     System.err.println("ERROR: $msg")
-    exitProcess(1)
+    throw CliExitException(1, msg)
 }
