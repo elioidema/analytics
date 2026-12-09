@@ -33,6 +33,83 @@ function expandSynonyms(rawQuery, synonyms) {
   return expanded;
 }
 
+const NON_TEXT_FIELD_RE = /^(num|int|dt|bool)_/i;
+const PLAIN_WORD_RE = /^([+-]?)([A-Za-z0-9\u00C0-\u024F_]+)$/;
+const HAS_LETTER_RE = /[A-Za-z\u00C0-\u024F]/;
+const BOOLEAN_OPS = new Set(["AND", "OR", "NOT"]);
+
+function isSearchableTextField(fieldEntry) {
+  if (!fieldEntry) return false;
+  const baseName = String(fieldEntry).trim().split("^")[0];
+  if (!baseName || NON_TEXT_FIELD_RE.test(baseName)) return false;
+  return baseName === "_text_" || baseName.startsWith("txt_") || baseName.startsWith("dim_");
+}
+
+/**
+ * Resolves all searchable text fields for Solr edismax qf:
+ *   - Keeps configured text/dimension fields (with boosts) from dashboard.default_search.fields
+ *   - Strictly excludes numeric, date, and boolean fields (num_*, int_*, dt_*, bool_*)
+ *   - Auto-includes all indexed txt_* fields discovered from Solr schema + records_table
+ *   - Always includes _text_ (populated only from txt_* and dim_* in managed-schema.xml)
+ */
+export function resolveSearchFields(dashboard, schemaFields = []) {
+  const fields = [];
+  const seen = new Set();
+
+  const add = (entry) => {
+    if (!isSearchableTextField(entry)) return;
+    const trimmed = String(entry).trim();
+    const baseName = trimmed.split("^")[0];
+    if (seen.has(baseName)) return;
+    seen.add(baseName);
+    fields.push(trimmed);
+  };
+
+  for (const f of dashboard?.default_search?.fields || []) add(f);
+  for (const sf of schemaFields || []) {
+    if (sf?.name && sf.name.startsWith("txt_")) add(sf.name);
+  }
+  for (const col of dashboard?.records_table?.columns || []) {
+    if (col?.field && col.field.startsWith("txt_")) add(col.field);
+  }
+  add("_text_");
+  return fields;
+}
+
+/**
+ * Builds the Solr edismax query string:
+ *   - Expands configured curation synonyms
+ *   - Adds prefix partial-word matching for plain alphabetic words with length > 3
+ *     (e.g. "postgr" -> "(postgr^2 OR postgr*)" to match "PostgreSQL" while boosting exact hits)
+ *   - Leaves quoted phrases, boolean operators, explicit wildcards, field queries, and numbers/dates intact
+ */
+export function buildSearchQuery(rawQuery, synonyms = null, minPartialLen = 4) {
+  const trimmed = String(rawQuery || "").trim();
+  if (!trimmed || trimmed === "*:*") return "*:*";
+
+  const expanded = expandSynonyms(trimmed, synonyms);
+  const tokenRe = /"[^"]*"|\(|\)|\s+|[^\s()"]+/g;
+  const tokens = expanded.match(tokenRe) || [expanded];
+
+  return tokens
+    .map((tok) => {
+      if (!tok || /^\s+$/.test(tok) || tok === "(" || tok === ")" || tok.startsWith('"')) {
+        return tok;
+      }
+      if (BOOLEAN_OPS.has(tok)) return tok;
+      if (/[:*?~^[\]{}-]/.test(tok.replace(/^[+-]/, ""))) return tok;
+
+      const m = tok.match(PLAIN_WORD_RE);
+      if (!m) return tok;
+      const sign = m[1];
+      const word = m[2];
+      if (word.length < minPartialLen || !HAS_LETTER_RE.test(word)) return tok;
+
+      return `${sign}(${word}^2 OR ${word}*)`;
+    })
+    .join("");
+}
+
 export function createInitialState(dashboard, overrides = null) {
   const base = {
     q: "",
@@ -106,7 +183,7 @@ export function hasActiveNavigationFilters(state) {
   );
 }
 
-export function compileSolrQuery(dashboard, state) {
+export function compileSolrQuery(dashboard, state, schemaFields = []) {
   const fq = buildFilterQueries(dashboard, state);
   const facet = {};
   const derivedMap = {};
@@ -282,8 +359,7 @@ export function compileSolrQuery(dashboard, state) {
   }
 
   const pageSize = dashboard.records_table?.page_size || 25;
-  const rawQuery = state.q && state.q.trim().length > 0 ? state.q.trim() : "*:*";
-  const searchQuery = rawQuery === "*:*" ? "*:*" : expandSynonyms(rawQuery, dashboard.curation?.synonyms);
+  const searchQuery = buildSearchQuery(state.q, dashboard.curation?.synonyms);
 
   const params = { fq };
   const bq = [...(dashboard.curation?.boost_queries || [])];
@@ -293,7 +369,7 @@ export function compileSolrQuery(dashboard, state) {
 
   if (searchQuery !== "*:*") {
     params.defType = "edismax";
-    params.qf = (dashboard.default_search?.fields || ["_text_"]).join(" ");
+    params.qf = resolveSearchFields(dashboard, schemaFields).join(" ");
     if (bq.length > 0) params.bq = bq;
     const textCols = (dashboard.records_table?.columns || [])
       .map((c) => c.field)
@@ -322,12 +398,13 @@ export function compileSolrQuery(dashboard, state) {
   return { solrPayload, derivedMap };
 }
 
-export function compileTypeaheadQuery(dashboard, term) {
+export function compileTypeaheadQuery(dashboard, term, schemaFields = []) {
   const clean = term.trim();
   const expanded = expandSynonyms(clean, dashboard.curation?.synonyms);
-  const prefixQuery = expanded === clean && !clean.endsWith("*") && /[a-zA-Z0-9]$/.test(clean)
-    ? `${clean}*`
-    : expanded;
+  const query =
+    expanded === clean && clean.length >= 2 && !clean.endsWith("*") && /[a-zA-Z0-9\u00C0-\u024F]$/.test(clean)
+      ? buildSearchQuery(clean, dashboard.curation?.synonyms, 2)
+      : expanded;
 
   const searchableFields = (dashboard.facets || [])
     .filter((f) => !f.type || f.type === "terms")
@@ -336,12 +413,12 @@ export function compileTypeaheadQuery(dashboard, term) {
 
   const titleField = (dashboard.records_table?.columns || []).find((c) => c.field.startsWith("txt_"))?.field || "txt_title";
   return {
-    query: prefixQuery,
+    query,
     limit: 5,
     fields: ["id", titleField],
     params: {
       defType: "edismax",
-      qf: (dashboard.default_search?.fields || ["_text_"]).join(" "),
+      qf: resolveSearchFields(dashboard, schemaFields).join(" "),
       fq: dashboard.default_rollup?.field ? [`{!collapse field=${dashboard.default_rollup.field}}`] : [],
       facet: "true",
       "facet.field": searchableFields,
@@ -353,10 +430,9 @@ export function compileTypeaheadQuery(dashboard, term) {
   };
 }
 
-export function buildCsvExportParams(dashboard, state, maxRows = 50000) {
+export function buildCsvExportParams(dashboard, state, maxRows = 50000, schemaFields = []) {
   const fq = buildFilterQueries(dashboard, state);
-  const rawQuery = state.q && state.q.trim().length > 0 ? state.q.trim() : "*:*";
-  const searchQuery = rawQuery === "*:*" ? "*:*" : expandSynonyms(rawQuery, dashboard.curation?.synonyms);
+  const searchQuery = buildSearchQuery(state.q, dashboard.curation?.synonyms);
   const cols = (dashboard.records_table?.columns || []).map((c) => c.field);
 
   const form = new URLSearchParams();
@@ -367,7 +443,7 @@ export function buildCsvExportParams(dashboard, state, maxRows = 50000) {
   if (cols.length > 0) form.set("fl", cols.join(","));
   if (searchQuery !== "*:*") {
     form.set("defType", "edismax");
-    form.set("qf", (dashboard.default_search?.fields || ["_text_"]).join(" "));
+    form.set("qf", resolveSearchFields(dashboard, schemaFields).join(" "));
   }
   for (const f of fq) form.append("fq", f);
   return form;

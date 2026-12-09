@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeSolrExpr,
+  resolveSearchFields,
+  buildSearchQuery,
   createInitialState,
   hasActiveNavigationFilters,
   compileSolrQuery,
@@ -121,7 +123,7 @@ test("compileSolrQuery handles synonyms, implicit OR facets, hierarchy prefix, b
 
 test("compileTypeaheadQuery and buildCsvExportParams include implicit terms facets and filters", () => {
   const ta = compileTypeaheadQuery(sampleDashboard, "son");
-  assert.equal(ta.query, "son*");
+  assert.equal(ta.query, "(son^2 OR son*)");
   assert.deepEqual(ta.params["facet.field"], ["dim_brand"]);
 
   const state = createInitialState(sampleDashboard, { q: "anc", filters: { dim_brand: ["Sony"] } });
@@ -203,4 +205,42 @@ test("derived KPI expressions support count() without emitting invalid count() S
     state
   );
   assert.equal(parsed.kpis[0].value, 0.05);
+});
+
+test("resolveSearchFields searches all discovered txt_* fields and excludes numbers, dates, and booleans", () => {
+  const dash = {
+    default_search: {
+      fields: ["txt_subject^3", "num_price^2", "int_qty", "dt_created_date", "bool_active"],
+    },
+    records_table: {
+      columns: [{ field: "txt_subject" }, { field: "num_price" }],
+    },
+  };
+  const schemaFields = [
+    { name: "txt_subject", group: "text" },
+    { name: "txt_description", group: "text" },
+    { name: "txt_notes", group: "text" },
+    { name: "num_resolution_hours", group: "num" },
+    { name: "dt_created_date", group: "date" },
+  ];
+
+  const qf = resolveSearchFields(dash, schemaFields);
+  assert.deepEqual(qf, ["txt_subject^3", "txt_description", "txt_notes", "_text_"]);
+});
+
+test("buildSearchQuery adds partial-word prefix matching for words with length > 3 while preserving operators and numbers", () => {
+  assert.equal(buildSearchQuery("postgr"), "(postgr^2 OR postgr*)");
+  assert.equal(buildSearchQuery("postgr waterm"), "(postgr^2 OR postgr*) (waterm^2 OR waterm*)");
+  assert.equal(buildSearchQuery("-wirel"), "-(wirel^2 OR wirel*)");
+  // Short words (<= 3 chars) stay exact
+  assert.equal(buildSearchQuery("sso"), "sso");
+  assert.equal(buildSearchQuery("vpn"), "vpn");
+  // Pure numbers and ISO dates are NOT wildcard-expanded
+  assert.equal(buildSearchQuery("2026"), "2026");
+  assert.equal(buildSearchQuery("2026-04-15"), "2026-04-15");
+  // Quoted phrases, boolean operators, explicit wildcards, and field queries stay intact
+  assert.equal(buildSearchQuery('"PostgreSQL sync" AND postgr'), '"PostgreSQL sync" AND (postgr^2 OR postgr*)');
+  assert.equal(buildSearchQuery("dim_brand:Sony postgr*"), "dim_brand:Sony postgr*");
+  // Synonyms still expand properly
+  assert.equal(buildSearchQuery("anc", { anc: "noise cancelling" }), '("anc" OR "noise cancelling")');
 });

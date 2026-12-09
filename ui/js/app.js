@@ -143,6 +143,8 @@ function App() {
   const toolsMenuRef = useRef(null);
   const presetInputRef = useRef(null);
   const presetNoticeTimer = useRef(null);
+  const schemaFieldsRef = useRef([]);
+  schemaFieldsRef.current = schemaFields;
 
   // 1. Load engine defaults & discover projects from Solr cores on startup (honoring ?p= from URL)
   useEffect(() => {
@@ -315,7 +317,7 @@ function App() {
     writeUrlState(project, dashFile, navState, false);
 
     const controller = new AbortController();
-    const { solrPayload, derivedMap } = compileSolrQuery(dashboard, navState);
+    const { solrPayload, derivedMap } = compileSolrQuery(dashboard, navState, schemaFieldsRef.current);
     setLastPayload(solrPayload);
     setLoading(true);
     setError(null);
@@ -591,7 +593,7 @@ function App() {
     }
     taTimer.current = setTimeout(async () => {
       try {
-        const payload = compileTypeaheadQuery(dashboard, val);
+        const payload = compileTypeaheadQuery(dashboard, val, schemaFieldsRef.current);
         const resp = await fetch(`/solr/${encodeURIComponent(project)}/query`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -648,7 +650,7 @@ function App() {
     if (!project || !dashboard || !navState || exporting) return;
     setExporting(true);
     try {
-      const form = buildCsvExportParams(dashboard, navState, 50000);
+      const form = buildCsvExportParams(dashboard, navState, 50000, schemaFieldsRef.current);
       const resp = await fetch(`/solr/${encodeURIComponent(project)}/select`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
