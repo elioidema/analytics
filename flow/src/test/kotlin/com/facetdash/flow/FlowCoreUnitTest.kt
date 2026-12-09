@@ -64,13 +64,15 @@ class FlowCoreUnitTest {
     }
 
     @Test
-    fun `shipped sample-projects demo_retail validates cleanly`() {
-        val demoDir = Paths.get("../sample-projects/demo_retail").toAbsolutePath().normalize()
-        assertTrue(Files.isDirectory(demoDir), "Expected sample-projects/demo_retail at $demoDir")
-
-        val report = ProjectValidator.validate("demo_retail", demoDir)
-        assertTrue(report.isValid, "demo_retail failed validation: ${report.errors}")
-        assertEquals(2, report.dashboardsChecked)
+    fun `all shipped sample projects validate cleanly`() {
+        val sampleRoot = Paths.get("../sample-projects").toAbsolutePath().normalize()
+        for (projName in listOf("demo_retail", "demo_helpdesk", "demo_website")) {
+            val dir = sampleRoot.resolve(projName)
+            assertTrue(Files.isDirectory(dir), "Expected sample-projects/$projName at $dir")
+            val report = ProjectValidator.validate(projName, dir)
+            assertTrue(report.isValid, "$projName failed validation: ${report.errors}")
+            assertEquals(2, report.dashboardsChecked, "Expected 2 dashboards in $projName")
+        }
     }
 
     @Test

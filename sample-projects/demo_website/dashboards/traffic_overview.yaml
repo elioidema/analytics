@@ -1,0 +1,110 @@
+id: traffic_overview
+title: Website Traffic & Acquisition Sources
+description: Explore sessions, traffic sources, landing pages, devices, and conversions
+language: en
+currency: USD
+default_search:
+  fields: ["txt_landing_page^2", "_text_"]
+  placeholder: "Search landing pages, sources, or campaigns (e.g. blog, pricing, Google)..."
+presets:
+  - { id: organic_search, label: "Organic Search", hierFilter: { hier_source: "0/Organic Search" } }
+  - { id: paid_cpc,       label: "Paid Search (CPC)", filters: { dim_medium: ["cpc"] } }
+  - { id: mobile_bounced, label: "Mobile Bounces", filters: { dim_device: ["Mobile"], dim_bounced: ["Yes"] } }
+default_rollup:
+  enabled: false
+  field: rollup_id
+  sort: "int_pageviews desc"
+  label: "Roll up by Visitor"
+
+kpis:
+  - { id: sessions,        label: "Sessions",          expr: "count()", format: integer }
+  - { id: unique_visitors, label: "Unique Visitors",   expr: "distinct(rollup_id)", format: integer }
+  - { id: pageviews,       label: "Pageviews",         expr: "sum(int_pageviews)", format: integer }
+  - { id: avg_duration,    label: "Avg Duration (s)",  expr: "avg(num_duration_sec)", format: number }
+  - { id: conversions,     label: "Conversions",       expr: "sum(int_converted)", format: integer }
+  - { id: revenue,         label: "Revenue",           expr: "sum(num_revenue)", format: currency }
+
+facets:
+  - field: hier_source
+    label: Traffic Source
+    type: hierarchy
+    limit: 20
+    metric: "sum(int_pageviews)"
+    metric_format: integer
+    sort_by: count_desc
+  - field: hier_page
+    label: Landing Page
+    type: hierarchy
+    limit: 20
+    metric: "sum(int_pageviews)"
+    metric_format: integer
+    sort_by: count_desc
+  - field: dim_medium
+    label: Medium
+    limit: 10
+  - field: dim_device
+    label: Device
+    limit: 6
+  - field: dim_country
+    label: Country
+    limit: 12
+    searchable: true
+  - field: dim_browser
+    label: Browser
+    limit: 6
+  - field: dim_bounced
+    label: Bounced
+    limit: 4
+  - field: dt_visit_date
+    label: Visit Date
+    type: date_range
+    start: "2025-01-01T00:00:00Z"
+    end: "2027-01-01T00:00:00Z"
+    gap: "+6MONTHS"
+
+charts:
+  - id: monthly_traffic
+    title: Monthly Sessions & Pageviews
+    type: line
+    facet: { field: dt_visit_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    metrics:
+      - { id: sessions,  label: "Sessions",  expr: "count()", format: integer }
+      - { id: pageviews, label: "Pageviews", expr: "sum(int_pageviews)", format: integer, yAxisIndex: 1 }
+  - id: by_source
+    title: Top Traffic Sources
+    type: horizontal_bar
+    facet: { field: dim_source, type: terms, limit: 10, sort_by: "count desc" }
+    metrics:
+      - { id: sessions, label: "Sessions", expr: "count()", format: integer }
+  - type: newline
+  - id: monthly_by_group
+    title: Monthly Traffic by Source Group
+    type: stacked_area
+    facet: { field: dt_visit_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    stack_by: { field: dim_source_group, limit: 6 }
+    metrics:
+      - { id: sessions, label: "Sessions", expr: "count()", format: integer }
+
+pivots:
+  - id: source_x_device
+    title: Source Group × Device
+    rows: { field: dim_source_group, label: "Source Group", limit: 8 }
+    cols: { field: dim_device, label: "Device", limit: 4 }
+    metrics:
+      - { id: sessions,  label: "Sessions",         expr: "count()", format: integer }
+      - { id: pageviews, label: "Pageviews",        expr: "sum(int_pageviews)", format: integer }
+      - { id: avg_dur,   label: "Avg Duration (s)", expr: "avg(num_duration_sec)", format: number }
+
+records_table:
+  page_size: 25
+  default_sort: "int_pageviews desc"
+  columns:
+    - { field: id,               label: "Session" }
+    - { field: dim_source,       label: "Source" }
+    - { field: dim_medium,       label: "Medium" }
+    - { field: txt_landing_page, label: "Landing Page" }
+    - { field: dim_device,       label: "Device" }
+    - { field: dim_country,      label: "Country" }
+    - { field: int_pageviews,    label: "Pageviews",    format: integer }
+    - { field: num_duration_sec, label: "Duration (s)", format: number }
+    - { field: dt_visit_date,    label: "Date",         format: date }

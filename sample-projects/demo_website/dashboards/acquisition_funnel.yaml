@@ -1,0 +1,87 @@
+id: acquisition_funnel
+title: Visitor Rollup & Conversion Attribution
+description: Visitor-level attribution across acquisition channels, landing sections, and countries
+language: en
+currency: USD
+default_search:
+  fields: ["txt_landing_page^2", "_text_"]
+  placeholder: "Search pages or sources (e.g. pricing, docs, GitHub)..."
+default_rollup:
+  enabled: true
+  field: rollup_id
+  sort: "num_revenue desc"
+  label: "Roll up by Visitor"
+
+kpis:
+  - { id: visitors,      label: "Rolled-Up Visitors", expr: "count()", format: integer }
+  - { id: conversions,   label: "Converting Visitors", expr: "sum(int_converted)", format: integer }
+  - { id: revenue,       label: "Attributed Revenue",  expr: "sum(num_revenue)", format: currency }
+  - { id: avg_pages,     label: "Avg Pages / Visit",   expr: "avg(int_pageviews)", format: number }
+  - { id: conv_rate,     label: "Conversion Rate",     derived: "sum(int_converted) / count()", format: percent }
+
+facets:
+  - field: dim_source_group
+    label: Source Group
+    limit: 10
+    metric: "sum(num_revenue)"
+    sort_by: metric_desc
+  - field: dim_source
+    label: Source
+    limit: 12
+    searchable: true
+    metric: "sum(num_revenue)"
+    sort_by: metric_desc
+  - field: dim_country
+    label: Country
+    limit: 12
+    searchable: true
+    metric: "sum(num_revenue)"
+    sort_by: metric_desc
+  - field: hier_page
+    label: Landing Page
+    type: hierarchy
+    limit: 20
+
+charts:
+  - id: share_by_group
+    title: Visitor Share by Source Group
+    type: donut
+    facet: { field: dim_source_group, type: terms, limit: 6, sort_by: "count desc" }
+    metrics:
+      - { id: visitors, label: "Visitors", expr: "count()", format: integer }
+  - id: rev_by_source
+    title: Attributed Revenue by Source
+    type: horizontal_bar
+    facet: { field: dim_source, type: terms, limit: 8, sort_by: "rev desc" }
+    metrics:
+      - { id: rev, label: "Revenue", expr: "sum(num_revenue)", format: currency }
+  - type: newline
+  - id: monthly_conv_by_medium
+    title: Monthly Conversions by Medium
+    type: stacked_bar
+    facet: { field: dt_visit_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    stack_by: { field: dim_medium, limit: 6 }
+    metrics:
+      - { id: conv, label: "Conversions", expr: "sum(int_converted)", format: integer }
+
+pivots:
+  - id: country_x_source
+    title: Country × Source Group
+    rows: { field: dim_country, label: "Country", limit: 8 }
+    cols: { field: dim_source_group, label: "Source Group", limit: 6 }
+    metrics:
+      - { id: rev,      label: "Revenue",     expr: "sum(num_revenue)", format: currency }
+      - { id: conv,     label: "Conversions", expr: "sum(int_converted)", format: integer }
+      - { id: visitors, label: "Visitors",    expr: "count()", format: integer }
+
+records_table:
+  page_size: 20
+  default_sort: "num_revenue desc"
+  columns:
+    - { field: rollup_id,        label: "Visitor" }
+    - { field: dim_source_group, label: "Source Group" }
+    - { field: dim_source,       label: "Source" }
+    - { field: txt_landing_page, label: "Landing Page" }
+    - { field: dim_country,      label: "Country" }
+    - { field: int_pageviews,    label: "Pageviews", format: integer }
+    - { field: num_revenue,      label: "Revenue",   format: currency }

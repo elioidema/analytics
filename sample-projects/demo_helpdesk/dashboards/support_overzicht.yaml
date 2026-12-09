@@ -1,0 +1,119 @@
+id: support_overzicht
+title: Supporttickets & Doorlooptijden
+description: Zoek en analyseer supporttickets, oplostijden en SLA-prestaties
+language: nl
+currency: EUR
+default_search:
+  fields: ["txt_subject^3", "txt_description^2", "_text_"]
+  placeholder: "Zoek in onderwerp en melding (bijv. SSO, factuur, VPN, 2FA)..."
+curation:
+  synonyms:
+    2fa: "tweefactorauthenticatie"
+    traag: "laadtijd"
+    factuur: "BTW"
+presets:
+  - { id: kritiek_sla, label: "Kritiek & SLA overschreden", filters: { dim_priority: ["Kritiek"], dim_sla_breached: ["Ja"] } }
+  - { id: sso_login,   label: "SSO & Inlogproblemen", q: "SSO", hierFilter: { hier_category: "0/Toegang & Beveiliging" } }
+  - { id: facturatie,  label: "Factuur & BTW", q: "factuur" }
+default_rollup:
+  enabled: false
+  field: rollup_id
+  sort: "num_resolution_hours desc"
+  label: "Groeperen op klantaccount"
+
+kpis:
+  - { id: total_tickets,   label: "Tickets",            expr: "count()", format: integer }
+  - { id: avg_resolution,  label: "Gem. oplostijd (u)", expr: "avg(num_resolution_hours)", format: number }
+  - { id: p95_resolution,  label: "P95 oplostijd (u)",  expr: "percentile(num_resolution_hours, 95)", format: number }
+  - { id: avg_response,    label: "Eerste reactie (u)", expr: "avg(num_first_response_hours)", format: number }
+  - { id: unique_accounts, label: "Unieke accounts",    expr: "distinct(rollup_id)", format: integer }
+  - { id: avg_csat,        label: "Gem. CSAT",          expr: "avg(num_csat)", format: number }
+
+facets:
+  - field: hier_category
+    label: Categorie
+    type: hierarchy
+    limit: 20
+    metric: "avg(num_resolution_hours)"
+    metric_format: number
+    sort_by: count_desc
+  - field: dim_priority
+    label: Prioriteit
+    limit: 10
+    metric: "avg(num_resolution_hours)"
+    metric_format: number
+    sort_by: count_desc
+  - field: dim_status
+    label: Status
+    limit: 10
+  - field: dim_team
+    label: Team
+    limit: 10
+    metric: "avg(num_resolution_hours)"
+    metric_format: number
+    sort_by: count_desc
+  - field: dim_channel
+    label: Kanaal
+    limit: 10
+  - field: dim_sla_breached
+    label: SLA overschreden
+    limit: 5
+  - field: num_resolution_hours
+    label: Oplostijd (u)
+    type: range
+    format: number
+    start: 0
+    end: 120
+    gap: 24
+  - field: dt_created_date
+    label: Aangemaakt op
+    type: date_range
+    start: "2025-01-01T00:00:00Z"
+    end: "2027-01-01T00:00:00Z"
+    gap: "+6MONTHS"
+
+charts:
+  - id: monthly_tickets
+    title: Maandelijkse tickets & gem. oplostijd (u)
+    type: line
+    facet: { field: dt_created_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    metrics:
+      - { id: tickets, label: "Tickets",   expr: "count()", format: integer }
+      - { id: avg_hrs, label: "Gem. uren", expr: "avg(num_resolution_hours)", format: number, yAxisIndex: 1 }
+  - id: by_priority
+    title: Gem. oplostijd (u) per prioriteit
+    type: bar
+    facet: { field: dim_priority, type: terms, limit: 6, sort_by: "avg_hrs desc" }
+    metrics:
+      - { id: avg_hrs, label: "Gem. uren", expr: "avg(num_resolution_hours)", format: number }
+  - type: newline
+  - id: monthly_by_channel
+    title: Tickets per maand naar kanaal
+    type: stacked_bar
+    facet: { field: dt_created_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    stack_by: { field: dim_channel, limit: 5 }
+    metrics:
+      - { id: tickets, label: "Tickets", expr: "count()", format: integer }
+
+pivots:
+  - id: team_x_priority
+    title: Team × Prioriteit
+    rows: { field: dim_team, label: "Team", limit: 8 }
+    cols: { field: dim_priority, label: "Prioriteit", limit: 4 }
+    metrics:
+      - { id: avg_hrs, label: "Gem. uren", expr: "avg(num_resolution_hours)", format: number }
+      - { id: tickets, label: "Tickets",   expr: "count()", format: integer }
+      - { id: p95_hrs, label: "P95 uren",  expr: "percentile(num_resolution_hours, 95)", format: number }
+
+records_table:
+  page_size: 25
+  default_sort: "num_resolution_hours desc"
+  columns:
+    - { field: id,                   label: "Ticket" }
+    - { field: txt_subject,          label: "Onderwerp" }
+    - { field: dim_priority,         label: "Prioriteit" }
+    - { field: dim_team,             label: "Team" }
+    - { field: dim_status,           label: "Status" }
+    - { field: num_resolution_hours, label: "Oplostijd (u)", format: number }
+    - { field: dim_sla_breached,     label: "SLA" }
+    - { field: dt_created_date,      label: "Datum", format: date }

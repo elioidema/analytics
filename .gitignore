@@ -6,4 +6,6 @@ build/
 *.iml
 *.log
 sample-projects/*/data/index/
+sample-projects/*/data/slot_*/index/
+sample-projects/*/data/slot_*/tlog/
 sample-projects/*/flow/sources/*.csv

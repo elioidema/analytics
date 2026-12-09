@@ -8,7 +8,7 @@ default_search:
 curation:
   synonyms:
     anc: "noise cancelling"
-    vac: "vacuum"
+    vac: "vacuums"
     laptop: "ultrabooks"
 
 presets:

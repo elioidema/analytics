@@ -47,20 +47,22 @@ test("all UI ES module relative imports resolve to real files and matching named
   }
 });
 
-test("shipped config.yaml and sample dashboards parse cleanly as valid YAML", () => {
+test("shipped config.yaml and all sample project dashboards parse cleanly as valid YAML", () => {
   const cfg = parseYamlText(fs.readFileSync(path.join(repoRoot, "solr-config/config.yaml"), "utf8"));
   assert.equal(typeof cfg.port, "number");
   assert.ok(cfg.currency, "config.yaml should declare a default currency");
 
-  const dashDir = path.join(repoRoot, "sample-projects/demo_retail/dashboards");
-  const files = fs.readdirSync(dashDir).filter((f) => /\.ya?ml$/i.test(f));
-  assert.ok(files.length >= 2, "Expected demo_retail sample dashboards");
+  for (const projName of ["demo_retail", "demo_helpdesk", "demo_website"]) {
+    const dashDir = path.join(repoRoot, "sample-projects", projName, "dashboards");
+    const files = fs.readdirSync(dashDir).filter((f) => /\.ya?ml$/i.test(f));
+    assert.ok(files.length >= 2, `Expected at least 2 dashboards in ${projName}`);
 
-  for (const f of files) {
-    const parsed = parseYamlText(fs.readFileSync(path.join(dashDir, f), "utf8"));
-    assert.ok(parsed.id, `${f} missing id`);
-    assert.ok(parsed.title, `${f} missing title`);
-    assert.ok(Array.isArray(parsed.kpis) && parsed.kpis.length > 0, `${f} missing kpis`);
-    assert.ok(Array.isArray(parsed.facets) && parsed.facets.length > 0, `${f} missing facets`);
+    for (const f of files) {
+      const parsed = parseYamlText(fs.readFileSync(path.join(dashDir, f), "utf8"));
+      assert.ok(parsed.id, `${projName}/${f} missing id`);
+      assert.ok(parsed.title, `${projName}/${f} missing title`);
+      assert.ok(Array.isArray(parsed.kpis) && parsed.kpis.length > 0, `${projName}/${f} missing kpis`);
+      assert.ok(Array.isArray(parsed.facets) && parsed.facets.length > 0, `${projName}/${f} missing facets`);
+    }
   }
 });

@@ -1,0 +1,84 @@
+id: sla_en_teams
+title: SLA-prestaties & Klantaccounts
+description: Gegroepeerd overzicht op klantaccount met SLA-verdeling en teamdoorlooptijden
+language: nl
+currency: EUR
+default_search:
+  fields: ["txt_subject^3", "txt_description^2", "_text_"]
+  placeholder: "Zoek meldingen op trefwoord (bijv. webhook, timeout, Excel)..."
+default_rollup:
+  enabled: true
+  field: rollup_id
+  sort: "num_resolution_hours desc"
+  label: "Groeperen op klantaccount"
+
+kpis:
+  - { id: accounts,       label: "Getroffen accounts",  expr: "count()", format: integer }
+  - { id: avg_resolution, label: "Gem. hoogste tijd (u)", expr: "avg(num_resolution_hours)", format: number }
+  - { id: max_resolution, label: "Max. oplostijd (u)",  expr: "max(num_resolution_hours)", format: number }
+  - { id: avg_csat,       label: "Gem. CSAT",           expr: "avg(num_csat)", format: number }
+
+facets:
+  - field: dim_team
+    label: Team
+    limit: 10
+    metric: "avg(num_resolution_hours)"
+    metric_format: number
+    sort_by: metric_desc
+  - field: dim_assignee
+    label: Behandelaar
+    limit: 12
+    searchable: true
+    metric: "avg(num_resolution_hours)"
+    metric_format: number
+    sort_by: count_desc
+  - field: dim_sla_breached
+    label: SLA overschreden
+    limit: 4
+  - field: hier_category
+    label: Categorie
+    type: hierarchy
+    limit: 20
+
+charts:
+  - id: sla_share
+    title: SLA-overschrijdingen
+    type: donut
+    facet: { field: dim_sla_breached, type: terms, limit: 4, sort_by: "count desc" }
+    metrics:
+      - { id: tickets, label: "Accounts", expr: "count()", format: integer }
+  - id: team_resolution
+    title: Gem. oplostijd (u) per team
+    type: horizontal_bar
+    facet: { field: dim_team, type: terms, limit: 8, sort_by: "avg_hrs desc" }
+    metrics:
+      - { id: avg_hrs, label: "Gem. uren", expr: "avg(num_resolution_hours)", format: number }
+  - type: newline
+  - id: monthly_priority
+    title: Maandelijkse meldingen naar prioriteit
+    type: stacked_area
+    facet: { field: dt_created_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    stack_by: { field: dim_priority, limit: 4 }
+    metrics:
+      - { id: tickets, label: "Accounts", expr: "count()", format: integer }
+
+pivots:
+  - id: team_x_status
+    title: Team × Status
+    rows: { field: dim_team, label: "Team", limit: 8 }
+    cols: { field: dim_status, label: "Status", limit: 5 }
+    metrics:
+      - { id: tickets, label: "Accounts",  expr: "count()", format: integer }
+      - { id: avg_hrs, label: "Gem. uren", expr: "avg(num_resolution_hours)", format: number }
+      - { id: csat,    label: "Gem. CSAT", expr: "avg(num_csat)", format: number }
+
+records_table:
+  page_size: 20
+  default_sort: "num_resolution_hours desc"
+  columns:
+    - { field: rollup_id,            label: "Account" }
+    - { field: txt_subject,          label: "Langstlopende melding" }
+    - { field: dim_assignee,         label: "Behandelaar" }
+    - { field: dim_team,             label: "Team" }
+    - { field: num_resolution_hours, label: "Oplostijd (u)", format: number }
+    - { field: num_csat,             label: "CSAT", format: number }
