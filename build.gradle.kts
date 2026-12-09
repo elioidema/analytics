@@ -15,7 +15,7 @@ val distRoot = layout.buildDirectory.dir("dist/facetdash")
 
 allprojects {
     group = "com.facetdash"
-    version = "0.1.0-alpha.1"
+    version = "0.1.0-alpha.2"
 
     repositories {
         mavenCentral()
@@ -193,6 +193,8 @@ val distZip by tasks.registering(Zip::class) {
             exclude("engine/runtime/pids/**")
             exclude("engine/solr/server/logs/**")
             exclude("projects/*/data/index/**")
+            exclude("projects/*/data/slot_*/index/**")
+            exclude("projects/*/data/.watermark")
             exclude("projects/*/flow/sources/*.csv")
         }
     }
