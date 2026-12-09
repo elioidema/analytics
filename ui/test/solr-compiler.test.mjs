@@ -181,3 +181,26 @@ test("parseSolrResponse computes KPIs, shareOfTotal, EUR range labels, newline c
   assert.deepEqual(parsed.charts[0].stackSeries, ["Online"]);
   assert.equal(parsed.pivots[0].rows[0].cells.Online.metrics.rev, 2500);
 });
+
+test("derived KPI expressions support count() without emitting invalid count() Solr facet", () => {
+  const dash = {
+    id: "conv",
+    title: "Conv",
+    kpis: [{ id: "conv_rate", label: "Conv Rate", derived: "sum(int_converted) / count()", format: "percent" }],
+    facets: [],
+    charts: [],
+    pivots: [],
+  };
+  const state = createInitialState(dash);
+  const { solrPayload, derivedMap } = compileSolrQuery(dash, state);
+  assert.equal(solrPayload.facet.kpi_conv_rate__l, "sum(int_converted)");
+  assert.equal(solrPayload.facet.kpi_conv_rate__r, undefined);
+
+  const parsed = parseSolrResponse(
+    dash,
+    { response: { numFound: 200, docs: [] }, facets: { kpi_conv_rate__l: 10 } },
+    derivedMap,
+    state
+  );
+  assert.equal(parsed.kpis[0].value, 0.05);
+});

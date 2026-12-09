@@ -125,8 +125,8 @@ export function compileSolrQuery(dashboard, state) {
       const parsed = parseDerivedExpr(kpi.derived);
       if (parsed) {
         derivedMap[kpi.id] = parsed;
-        facet[`kpi_${kpi.id}__l`] = normalizeSolrExpr(parsed.left);
-        facet[`kpi_${kpi.id}__r`] = normalizeSolrExpr(parsed.right);
+        if (parsed.left !== "count()") facet[`kpi_${kpi.id}__l`] = normalizeSolrExpr(parsed.left);
+        if (parsed.right !== "count()") facet[`kpi_${kpi.id}__r`] = normalizeSolrExpr(parsed.right);
       }
     }
   }
@@ -395,11 +395,10 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null, form
         baselineValue = baselineRaw[`kpi_${kpi.id}`];
       }
     } else if (kpi.derived && derivedMap[kpi.id]) {
-      value = evalDerived(
-        derivedMap[kpi.id],
-        facetsRaw[`kpi_${kpi.id}__l`],
-        facetsRaw[`kpi_${kpi.id}__r`]
-      );
+      const d = derivedMap[kpi.id];
+      const leftVal = d.left === "count()" ? numFound : facetsRaw[`kpi_${kpi.id}__l`];
+      const rightVal = d.right === "count()" ? numFound : facetsRaw[`kpi_${kpi.id}__r`];
+      value = evalDerived(d, leftVal, rightVal);
     }
     const shareOfTotal =
       baselineValue !== null && Number(baselineValue) > 0
