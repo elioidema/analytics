@@ -1,0 +1,86 @@
+id: music_store
+title: Music Store Sales (JDBC Incremental Sync)
+description: Multi-table relational SQL dataset synced incrementally via high-watermark from H2 / PostgreSQL
+language: en
+currency: EUR
+default_search:
+  fields: ["txt_track^3", "txt_album^2", "txt_customer", "_text_"]
+  placeholder:
+    en: "Search tracks, albums, artists, or customers (e.g. Vinyl, Midnight, Arctic)..."
+    nl: "Zoek nummers, albums, artiesten of klanten (bijv. Vinyl, Midnight, Arctic)..."
+default_rollup:
+  enabled: false
+  field: rollup_id
+  sort: "num_line_total desc"
+  label:
+    en: "Roll up by Invoice"
+    nl: "Groeperen op factuur"
+presets:
+  - { id: vinyl_sales, label: "Vinyl Editions",     filters: { dim_media_type: ["Vinyl Edition"] } }
+  - { id: rock_eu,     label: "Rock in NL & DE",    filters: { dim_genre: ["Rock"], dim_country: ["Netherlands", "Germany"] } }
+  - { id: high_value,  label: "Lines €20+",         rangeFilters: { num_line_total: { start: 20, end: 200, inclusive: true } } }
+kpis:
+  - { id: line_items,       label: "Line Items",       expr: "count(1)", format: integer }
+  - { id: total_sales,      label: "Total Sales",      expr: "sum(num_line_total)", format: currency }
+  - { id: avg_line,         label: "Avg Line Value",   expr: "avg(num_line_total)", format: currency }
+  - { id: unique_invoices,  label: "Invoices",         expr: "distinct(rollup_id)", format: integer }
+  - { id: unique_customers, label: "Unique Customers", expr: "distinct(dim_customer_id)", format: integer }
+  - { id: unique_artists,   label: "Artists",          expr: "distinct(dim_artist)", format: integer }
+facets:
+  - { field: hier_catalog,   label: "Genre › Artist › Album", type: hierarchy, limit: 20, metric: "sum(num_line_total)", sort_by: metric_desc }
+  - { field: dim_media_type, label: "Media Format",           limit: 8,  metric: "sum(num_line_total)", sort_by: metric_desc }
+  - { field: dim_country,    label: "Country",                limit: 12, searchable: true, metric: "sum(num_line_total)", sort_by: metric_desc }
+  - { field: dim_city,       label: "City",                   limit: 12, searchable: true, metric: "sum(num_line_total)", sort_by: metric_desc }
+  - { field: num_line_total, label: "Line Value",             type: range, start: 0, end: 100, gap: 20, metric: "sum(num_line_total)" }
+  - { field: dt_invoice_date, label: "Invoice Date",          type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+6MONTHS", metric: "sum(num_line_total)" }
+charts:
+  - id: monthly_sales
+    title: Monthly Sales & Volume
+    type: line
+    facet: { field: dt_invoice_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    metrics:
+      - { id: sales, label: "Sales",      expr: "sum(num_line_total)", format: currency }
+      - { id: lines, label: "Line Items", expr: "count(1)", format: integer, yAxisIndex: 1 }
+  - id: top_artists
+    title: Top 10 Artists by Sales
+    type: horizontal_bar
+    facet: { field: dim_artist, type: terms, limit: 10, sort_by: "sales desc" }
+    metrics:
+      - { id: sales, label: "Sales", expr: "sum(num_line_total)", format: currency }
+  - type: newline
+  - id: sales_by_genre
+    title: Revenue Share by Genre
+    type: donut
+    facet: { field: dim_genre, type: terms, limit: 10, sort_by: "sales desc" }
+    metrics:
+      - { id: sales, label: "Sales", expr: "sum(num_line_total)", format: currency }
+  - id: sales_by_media
+    title: Monthly Sales by Media Format
+    type: stacked_bar
+    facet: { field: dt_invoice_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    stack_by: { field: dim_media_type, limit: 5 }
+    metrics:
+      - { id: sales, label: "Sales", expr: "sum(num_line_total)", format: currency }
+pivots:
+  - id: genre_x_country
+    title: Genre × Country Matrix
+    rows: { field: dim_genre, label: "Genre", limit: 10 }
+    cols: { field: dim_country, label: "Country", limit: 8 }
+    metrics:
+      - { id: sales,    label: "Sales",      expr: "sum(num_line_total)", format: currency }
+      - { id: lines,    label: "Line Items", expr: "count(1)",            format: integer }
+      - { id: units,    label: "Units",      expr: "sum(int_qty)",        format: integer }
+records_table:
+  page_size: 25
+  default_sort: "dt_updated_at desc"
+  columns:
+    - { field: txt_track,       label: "Track" }
+    - { field: txt_album,       label: "Album" }
+    - { field: dim_artist,      label: "Artist" }
+    - { field: dim_genre,       label: "Genre" }
+    - { field: dim_media_type,  label: "Format" }
+    - { field: txt_customer,    label: "Customer" }
+    - { field: dim_country,     label: "Country" }
+    - { field: num_line_total,  label: "Total",      format: currency }
+    - { field: dt_invoice_date, label: "Invoice Date", format: date }
+    - { field: dt_updated_at,   label: "Updated At",   format: date }

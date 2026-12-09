@@ -1,0 +1,71 @@
+mode: upsert
+batch_size: 5000
+threads: 4
+
+# Incremental SQL JDBC ingestion using an embedded pure-Java H2 database (PostgreSQL compatibility mode).
+# Quick start:
+#   1. Seed DB (+ auto-download H2 driver JAR into flow/drivers/):
+#        java projects/demo_jdbc_store/flow/sources/StoreDb.java --init
+#   2. Initial full ingest (writes data/.watermark):
+#        flow run demo_jdbc_store
+#   3. Append 250 new rows with newer updated_at timestamps:
+#        java projects/demo_jdbc_store/flow/sources/StoreDb.java --append 250
+#   4. Incremental sync (ingests ONLY the 250 new rows via WHERE i.updated_at > :watermark):
+#        flow run demo_jdbc_store
+#
+# To point this exact same query at PostgreSQL, drop postgresql-*.jar into flow/drivers/ and replace url/user/password:
+#   url: "jdbc:postgresql://localhost:5432/music_store"
+#   user: "${env:DB_USER:-postgres}"
+#   password: "${env:DB_PASS}"
+jdbc:
+  url: "jdbc:h2:file:${flow_dir}/sources/music_store;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;ACCESS_MODE_DATA=r"
+  user: "sa"
+  password: ""
+  fetch_size: 2000
+  watermark_column: "updated_at"
+  watermark_initial: "2020-01-01 00:00:00"
+  query: |
+    SELECT
+      il.line_id,
+      i.invoice_id,
+      i.invoice_date,
+      i.updated_at,
+      c.customer_id,
+      c.full_name AS customer_name,
+      c.country,
+      c.city,
+      g.name AS genre_name,
+      ar.name AS artist_name,
+      al.title AS album_title,
+      t.name AS track_name,
+      t.media_type,
+      il.unit_price,
+      il.quantity
+    FROM invoice_lines il
+    JOIN invoices i   ON i.invoice_id  = il.invoice_id
+    JOIN customers c  ON c.customer_id = i.customer_id
+    JOIN tracks t     ON t.track_id    = il.track_id
+    JOIN albums al    ON al.album_id   = t.album_id
+    JOIN artists ar   ON ar.artist_id  = al.artist_id
+    JOIN genres g     ON g.genre_id    = ar.genre_id
+    WHERE i.updated_at > :watermark
+    ORDER BY i.updated_at ASC, il.line_id ASC
+
+mapping:
+  id: "LINE-${line_id}"
+  rollup_id: "INV-${invoice_id}"
+  hier_catalog: "hierarchy(genre_name, artist_name, album_title)"
+  dim_genre: "${genre_name}"
+  dim_artist: "${artist_name}"
+  dim_media_type: "${media_type}"
+  dim_country: "${country}"
+  dim_city: "${city}"
+  dim_customer_id: "CUST-${customer_id}"
+  txt_track: "${track_name}"
+  txt_album: "${album_title}"
+  txt_customer: "${customer_name}"
+  num_unit_price: "double(unit_price)"
+  int_qty: "long(quantity)"
+  num_line_total: "double(unit_price) * long(quantity)"
+  dt_invoice_date: "isoDate(invoice_date, 'yyyy-MM-dd')"
+  dt_updated_at: "${updated_at}"
