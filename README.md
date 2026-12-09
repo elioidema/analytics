@@ -2,7 +2,7 @@
 
 A fast, lightweight, **copy-and-move** faceted search and analytics workbench — **powered by Apache Solr** and a **zero-build web UI**.
 
-Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live stream via JSONL-over-stdio**, declare dashboards in **YAML**, and explore millions of rows with multi-select filtering, partial-word full-text search, real-time aggregations (`SUM`, `AVG`, `P95`, `DISTINCT`, `% of total`), interactive charts, 2D heatmaps, and an **in-browser YAML editor with contextual autocomplete** — **requiring only JDK 21**.
+In-process **multi-fact (mixed-grain) analytics**, **CSV, JSONL, SQL/JDBC (with high-watermark sync), and live Web API / SSE streaming via JSONL-over-stdio**, declarative **YAML** dashboards, multi-select filtering, partial-word full-text search, real-time aggregations (`SUM`, `AVG`, `P95`, `DISTINCT`, `count(<field>)`, `% of total`), interactive charts, 2D heatmaps, and an **in-browser YAML editor with contextual autocomplete** — **requiring only JDK 21**.
 
 **Website:** [facetda.sh](https://facetda.sh) · **Releases:** [GitHub Releases](https://github.com/elioidema/facetdash/releases)
 
@@ -11,10 +11,11 @@ Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live strea
 ## Contents
 - [Why It's Simple](#why-its-simple)
 - [Quick Start (2 Minutes)](#quick-start-2-minutes)
+- [Included Sample Projects](#included-sample-projects)
 - [Portable Two-Folder Architecture](#portable-two-folder-architecture)
-- [Interactive Exploration & Live YAML Editing](#interactive-exploration--live-yaml-editing)
+- [Interactive Exploration, Multi-Fact Analytics & Live YAML Editing](#interactive-exploration-multi-fact-analytics--live-yaml-editing)
 - [Loading Data & the `flow` Utility](#loading-data--the-flow-utility)
-- [Reference (Source Blocks, CLI, Expressions, Dashboard YAML, Security)](#reference)
+- [Reference (Source Blocks, Multi-Fact, CLI, Expressions, Dashboard YAML, Security)](#reference)
 
 ---
 
@@ -22,9 +23,10 @@ Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live strea
 
 - **JDK 21 only** — zero Docker, zero Python, zero Node.js (even for UI development).
 - **Download and run** — grab a release zip from [GitHub Releases](https://github.com/elioidema/facetdash/releases) with no build tools required, or build from source with Gradle.
-- **Copy-paste portable** — two folders (`engine/` + `projects/`) with strictly relative paths; move between Windows, Linux, and macOS untouched.
+- **Copy-paste portable** — two folders (`engine/` + `projects/`) with strictly relative paths (`${flow_dir}` for embedded DBs too); move between Windows, Linux, and macOS untouched.
 - **One lightweight webserver** — Apache Solr 9.11, the offline Explorer UI, and read-only dashboard/mapping configs share one Eclipse Jetty process on port `8080`.
-- **Edit live in the browser** — tweak any component, full dashboard, or `flow.yaml` in the built-in YAML editor with live option & field autocomplete, inline section `+` buttons, and direct save to disk.
+- **Multi-fact & real-time ready** — combine mixed-grain fact tables (e.g. daily actuals + monthly budgets) in one core with shared `hierarchies.yaml` rollups, stream live SSE feeds over stdio, or incrementally sync SQL databases with high-watermarks.
+- **Edit live in the browser** — tweak any component, full dashboard, or `flow/*.yaml` in the built-in YAML editor with live option & field autocomplete, inline section `+` buttons, and direct save to disk.
 
 ---
 
@@ -92,6 +94,21 @@ cd build/dist/facetdash
 
 ---
 
+## Included Sample Projects
+
+Six self-contained projects ship under `projects/` (and `sample-projects/` in source) covering every ingestion and analytics pattern out of the box:
+
+| Project | What It Demonstrates | Try It |
+| :--- | :--- | :--- |
+| **`demo_retail`** | 5M-row benchmark, SKU rollups, stacked time-series, 2D heatmaps, presets | `flow generate demo_retail --rows 100000` → `flow run demo_retail` |
+| **`demo_helpdesk`** | Dutch (`nl`) UI + EUR currency, SLA & resolution analytics, partial-word search (`postgr` → `PostgreSQL`) | `flow generate demo_helpdesk --industry helpdesk --language nl --rows 50000` → `flow run demo_helpdesk` |
+| **`demo_website`** | Web traffic sources, landing pages, sessions & conversion funnels | `flow generate demo_website --industry website --rows 50000` → `flow run demo_website` |
+| **`demo_finance`** | **Multi-fact mixed-grain analytics**: daily/team/GL actuals + monthly/department/account budget, `hierarchies.yaml` rollups, scoped filters, `replace_fact` reloads (`en` / `nl`) | `flow generate demo_finance --industry finance --rows 36000` → `flow run demo_finance` |
+| **`demo_wikimedia_live`** | **Real-time open internet stream**: live Wikipedia & Wikidata edits via JSONL-over-stdio (`StreamWikimedia.java` / `fetch_stream.sh`, 2s micro-batch `softCommit`, no API key) | `flow run demo_wikimedia_live --max-events 100` *(or omit `--max-events` for continuous streaming)* |
+| **`demo_jdbc_store`** | **Incremental SQL/JDBC high-watermark**: zero-install 7-table H2 (`MODE=PostgreSQL`) music store with `--init` / `--append 250` delta sync & Postgres swap-in | `java projects/demo_jdbc_store/flow/sources/StoreDb.java --init` → `flow run demo_jdbc_store` |
+
+---
+
 ## Portable Two-Folder Architecture
 
 Everything splits into **two cleanly separated folders**: upgrade `engine/` without touching user projects, or zip any single `projects/<name>/` folder to share a complete dataset + dashboards.
@@ -109,7 +126,7 @@ Adjust default port (`8080`), JVM heap (`3g`), default `currency` (`USD`, `EUR`,
 
 ---
 
-## Interactive Exploration & Live YAML Editing
+## Interactive Exploration, Multi-Fact Analytics & Live YAML Editing
 
 ### Guided Navigation, Search, i18n & Visuals
 - **Guided Navigation**: Multi-select OR/AND facets, drill-down hierarchies, custom `Min`/`Max` numeric and `From`/`To` date pickers, inline metric bars, sort-order icon toggle (metric vs. count), facet search, `"Show more"`, humanized active refinements, and one-click **Presets** (`+ Save to Preset`).
@@ -121,6 +138,22 @@ Adjust default port (`8080`), JVM heap (`3g`), default `currency` (`USD`, `EUR`,
 ![Stacked Time-Series Chart, Cross-Tab Matrix, and Rolled-Up Records](docs/images/stacked-chart.png)
 
 ![Dutch Helpdesk Dashboard with Partial-Word Search Highlighting (postgr → PostgreSQL)](docs/images/helpdesk-nl.png)
+
+### Multi-Fact (Mixed-Grain) Analytics & Shared Hierarchies
+Combine multiple fact tables at **different grains** inside a single Solr core — for example, 36,000 daily/team/GL-level financial actuals alongside 768 monthly/department/account-level budgets (`demo_finance`):
+- **Shared `flow/hierarchies.yaml` Rollups**: Declare reusable `calendar` (`day → month → quarter → year`) and CSV `lookup` hierarchies (e.g. `org_hierarchy.csv`, `account_hierarchy.csv`) once; `flow` enriches both fine-grain and coarse-grain facts to conformed ancestor dimensions (`dim_*`, `hier_*`, `dt_month`) at ingestion time.
+- **Fact-Scoped Filtering & Ancestor Pinning**: Filtering a fine-grain-only field (such as `Vendor: AWS`) automatically scopes that filter to `actuals` while keeping `budget` intact — clearly labeled in the active refinement chip (`Vendor: AWS (actuals)`). Drilling into a leaf node (`Engineering › Platform`) automatically pins coarser facts to their nearest conformed parent (`Engineering`).
+- **Field-Level Counts & Single-Fact Reloads**: Use `count(<field>)` (compiled to Solr `countvals(<field>)`) to count transactions and budget lines independently within one query, and run `flow run demo_finance --file budget.yaml` with `mode: replace_fact` to refresh budgets atomically without touching actuals.
+
+![Multi-Fact Actuals vs. Monthly Budget with Scoped Vendor Filter and Conformed Hierarchies](docs/images/finance-multifact.png)
+
+### Live Streaming & Incremental SQL Sync Out of the Box
+- **Live Internet SSE Stream (`demo_wikimedia_live`)**: Streams real Wikipedia & Wikidata edits over JSONL-over-stdio with 2-second near-real-time `softCommit` flushes, nested JSON dot-path expressions (`meta.id`, `length.new - length.old`), and zero external dependencies beyond JDK 21.
+- **Zero-Install Incremental JDBC (`demo_jdbc_store`)**: Ships a 7-table Chinook-style relational schema on embedded pure-Java H2 (`MODE=PostgreSQL`) with portable `${flow_dir}` paths, native ISO-8601 `TIMESTAMP` high-watermark binding (`WHERE i.updated_at > :watermark`), and a `--append 250` helper to prove strictly incremental delta ingestion.
+
+![Real-Time Wikimedia Live Edits Dashboard](docs/images/wikimedia-live.png)
+
+![Incremental H2 SQL Music Store Dashboard with Catalog Hierarchy and Invoice Rollup](docs/images/jdbc-store.png)
 
 ### Live In-Browser YAML Editor
 Click the **pencil icon** on any component (KPIs, facet, chart, pivot, or table), or open **Dashboard YAML** / **Dataset YAML** from the top-right `⋮` menu (alongside **Solr Query JSON** and **Solr Admin Console**):
@@ -170,7 +203,7 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 ## Reference
 
 <details>
-<summary><strong>Choose a Source Block in <code>flow/flow.yaml</code> (CSV, JSONL, SQL/JDBC, Web APIs &amp; Live Streams)</strong></summary>
+<summary><strong>Choose a Source Block in <code>flow/flow.yaml</code> (CSV, JSONL, SQL/JDBC, Web APIs, Live Streams &amp; Multi-Fact)</strong></summary>
 
 #### Option A: CSV Files (Single File or Glob)
 ```yaml
@@ -205,7 +238,7 @@ mapping:
 ```
 
 #### Option C: SQL Database via JDBC (with Incremental Watermark Sync)
-Drop your database's JDBC driver `.jar` (PostgreSQL, MySQL, Oracle, SQL Server, DuckDB, SQLite) into `engine/app/drivers/` (shared) or `projects/<name>/flow/drivers/` (per-project) — drivers are loaded dynamically with no rebuild:
+Drop your database's JDBC driver `.jar` (PostgreSQL, MySQL, Oracle, SQL Server, H2, DuckDB, SQLite) into `engine/app/drivers/` (shared) or `projects/<name>/flow/drivers/` (per-project) — drivers are loaded dynamically with no rebuild. Use `${flow_dir}` for portable embedded database paths, and ISO-8601 UTC watermarks are bound natively as SQL `TIMESTAMP` parameters:
 
 ```yaml
 mode: upsert                  # use "swap" for full rebuilds, "upsert" + watermark for incremental sync
@@ -289,6 +322,40 @@ curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCom
   -d '[{"id":"ORD-1","dim_brand":"Sony","num_revenue":349.99,"dt_order_date":"2026-05-01T00:00:00Z"}]'
 ```
 
+#### Option E: Multi-Fact Mixed-Grain Flows (`flow/*.yaml` + `hierarchies.yaml`)
+Drop multiple fact flow files in `projects/<name>/flow/` (e.g. `actuals.yaml` + `budget.yaml`) alongside a shared `flow/hierarchies.yaml`. Running `flow run <project>` auto-discovers and ingests all fact flows; `--file budget.yaml` with `mode: replace_fact` atomically refreshes just one fact:
+
+```yaml
+# flow/hierarchies.yaml
+hierarchies:
+  period:
+    type: calendar
+    levels: [year, quarter, month, day]
+    field: hier_period
+    emit_dims: { year: dim_year, quarter: dim_quarter, month: dim_month }
+  org:
+    type: lookup
+    file: "sources/org_hierarchy.csv"
+    levels: [division, department, team]
+    field: hier_org
+    emit_dims: { division: dim_division, department: dim_department, team: dim_team }
+```
+
+```yaml
+# flow/budget.yaml (coarser monthly + department grain)
+fact: budget
+mode: replace_fact
+csv:
+  file: "sources/budget.csv"
+hierarchies:
+  period: { source: "month", grain: "month" }
+  org:    { source: "department", grain: "department" }
+mapping:
+  id: "${budget_id}"                           # auto-prefixed as "budget:<id>"
+  dt_month: "isoDate(month, 'yyyy-MM')"
+  num_budget: "double(budget_amount)"
+```
+
 </details>
 
 <details>
@@ -354,6 +421,21 @@ curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCom
 By default the serverless SPA talks directly to `/solr` on localhost (ideal for desktop / trusted internal use). For shared networks, copy `engine/runtime/security.json.example` to `engine/runtime/security.json` and update the admin credential hash to allow anonymous read-only `/query` + core listing while requiring authentication for `/update` and admin mutations.
 
 </details>
+
+---
+
+## Included Sample Projects
+
+Six self-contained projects ship under `projects/` (and `sample-projects/` in source) covering every ingestion and analytics pattern out of the box:
+
+| Project | What It Demonstrates | Try It |
+| :--- | :--- | :--- |
+| **`demo_retail`** | 5M-row benchmark, SKU rollups, stacked time-series, 2D heatmaps, presets | `flow generate demo_retail --rows 100000` → `flow run demo_retail` |
+| **`demo_helpdesk`** | Dutch (`nl`) UI + EUR currency, SLA & resolution analytics, partial-word search (`postgr` → `PostgreSQL`) | `flow generate demo_helpdesk --industry helpdesk --language nl --rows 50000` → `flow run demo_helpdesk` |
+| **`demo_website`** | Web traffic sources, landing pages, sessions & conversion funnels | `flow generate demo_website --industry website --rows 50000` → `flow run demo_website` |
+| **`demo_finance`** | **Multi-fact mixed-grain analytics**: daily/team/GL actuals + monthly/department/account budget, `hierarchies.yaml` rollups, scoped filters, `replace_fact` reloads (`en` / `nl`) | `flow generate demo_finance --industry finance --rows 36000` → `flow run demo_finance` |
+| **`demo_wikimedia_live`** | **Real-time open internet stream**: live Wikipedia & Wikidata edits via JSONL-over-stdio (`StreamWikimedia.java` / `fetch_stream.sh`, 2s micro-batch `softCommit`, no API key) | `flow run demo_wikimedia_live --max-events 100` *(or omit `--max-events` for continuous streaming)* |
+| **`demo_jdbc_store`** | **Incremental SQL/JDBC high-watermark**: zero-install 7-table H2 (`MODE=PostgreSQL`) music store with `--init` / `--append 250` delta sync & Postgres swap-in | `java projects/demo_jdbc_store/flow/sources/StoreDb.java --init` → `flow run demo_jdbc_store` |
 
 ---
 
