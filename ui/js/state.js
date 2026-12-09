@@ -50,3 +50,27 @@ export function writeUrlState(project, dashFile, navState, replace = false) {
     }
   }
 }
+
+/**
+ * Guards dashboard loading so switching projects can never request a stale
+ * dashboard filename from the previously selected project (preventing 404s).
+ */
+export function shouldLoadDashboard(project, dashFile, dashboards) {
+  return Boolean(
+    project &&
+    dashFile &&
+    Array.isArray(dashboards) &&
+    dashboards.includes(dashFile)
+  );
+}
+
+/**
+ * Picks the next active dashboard file for a newly loaded project dashboard list.
+ */
+export function resolveDashboardSelection(files, requestedDashFile = "") {
+  const list = Array.isArray(files) ? files : [];
+  if (requestedDashFile && list.includes(requestedDashFile)) {
+    return { dashFile: requestedDashFile, consumedRequested: true };
+  }
+  return { dashFile: list[0] || "", consumedRequested: false };
+}

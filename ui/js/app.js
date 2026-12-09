@@ -1,6 +1,6 @@
 import { html, render, useState, useEffect, useCallback, useMemo, useRef } from "../vendor/htm-preact.mjs";
 import { listProjects, listDashboards, loadDashboard, loadEngineConfig, loadFlowYaml, listSchemaFields } from "./discovery.js";
-import { readUrlState, writeUrlState } from "./state.js";
+import { readUrlState, writeUrlState, shouldLoadDashboard, resolveDashboardSelection } from "./state.js";
 import {
   createInitialState,
   compileSolrQuery,
@@ -193,13 +193,9 @@ function App() {
       .then((files) => {
         if (cancelled) return;
         setDashboards(files);
-        const requested = initialUrl.current.dashFile;
-        if (requested && files.includes(requested)) {
-          setDashFile(requested);
-          initialUrl.current.dashFile = "";
-        } else {
-          setDashFile(files[0] || "");
-        }
+        const { dashFile: nextFile, consumedRequested } = resolveDashboardSelection(files, initialUrl.current.dashFile);
+        if (consumedRequested) initialUrl.current.dashFile = "";
+        setDashFile(nextFile);
       })
       .catch((e) => { if (!cancelled) setError(e.message); });
 
@@ -208,7 +204,7 @@ function App() {
 
   // 3. Load dashboard YAML/JSON when selected
   useEffect(() => {
-    if (!project || !dashFile || !dashboards.includes(dashFile)) return;
+    if (!shouldLoadDashboard(project, dashFile, dashboards)) return;
     let cancelled = false;
     setError(null);
     loadDashboard(project, dashFile)
