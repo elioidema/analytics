@@ -1,0 +1,178 @@
+name: CI
+
+on:
+  push:
+    branches: ["master", "main"]
+  pull_request:
+    branches: ["master", "main"]
+
+permissions:
+  contents: read
+
+jobs:
+  ui-tests:
+    name: UI Tests (Zero-Build ESM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Check app.js ES module syntax
+        run: node --input-type=module --check < ui/js/app.js
+
+      - name: Run UI test suite
+        run: |
+          set -o pipefail
+          node --experimental-detect-module --test --test-reporter=spec ui/test/*.test.mjs | tee ui-test-output.txt
+
+      - name: Publish UI Test Summary
+        if: always()
+        run: |
+          {
+            echo "## UI Tests (Zero-Build ESM)"
+            echo '```text'
+            cat ui-test-output.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  flow-and-integration-tests:
+    name: Flow Unit & Live Solr Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Cache Apache Solr slim archive
+        uses: actions/cache@v6
+        with:
+          path: .cache
+          key: solr-archive-${{ hashFiles('build.gradle.kts') }}
+          restore-keys: |
+            solr-archive-
+
+      - name: Build portable FacetDash bundle
+        run: gradle distBundle
+
+      - name: Start FacetDash Solr engine for integration tests
+        run: |
+          HEAP=1g ./build/dist/facetdash/engine/bin/start.sh
+          for i in $(seq 1 30); do
+            if curl -sf "http://localhost:8080/solr/admin/cores?action=STATUS&wt=json" > /dev/null; then
+              echo "Solr is ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Solr failed to start within 30s"
+          exit 1
+
+      - name: Run Kotlin unit & live Solr tests with JaCoCo coverage
+        run: gradle :flow:test :flow:jacocoTestReport
+
+      - name: Stop FacetDash Solr engine
+        if: always()
+        run: ./build/dist/facetdash/engine/bin/stop.sh || true
+
+      - name: Publish Test Results & JaCoCo Coverage Summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+
+          summary = []
+          summary.append("## Kotlin Flow & Live Solr Integration Tests")
+          summary.append("")
+          summary.append("| Test Suite | Tests | Passed | Failed | Skipped | Time (s) |")
+          summary.append("| :--- | ---: | ---: | ---: | ---: | ---: |")
+
+          tot_tests = tot_fail = tot_err = tot_skip = 0
+          failures = []
+          for path in sorted(glob.glob("flow/build/test-results/test/TEST-*.xml")):
+              root = ET.parse(path).getroot()
+              name = root.attrib.get("name", os.path.basename(path)).split(".")[-1]
+              tests = int(root.attrib.get("tests", 0))
+              fail = int(root.attrib.get("failures", 0))
+              err = int(root.attrib.get("errors", 0))
+              skip = int(root.attrib.get("skipped", 0))
+              time_s = float(root.attrib.get("time", 0.0))
+              passed = tests - fail - err - skip
+              tot_tests += tests
+              tot_fail += fail
+              tot_err += err
+              tot_skip += skip
+              summary.append(f"| `{name}` | {tests} | {passed} | {fail + err} | {skip} | {time_s:.2f} |")
+              for tc in root.findall("testcase"):
+                  for bad in tc.findall("failure") + tc.findall("error"):
+                      failures.append((f"{name}.{tc.attrib.get('name')}", bad.attrib.get("message", "failed")))
+
+          tot_pass = tot_tests - tot_fail - tot_err - tot_skip
+          summary.append(f"| **Total** | **{tot_tests}** | **{tot_pass}** | **{tot_fail + tot_err}** | **{tot_skip}** | |")
+
+          if failures:
+              summary.append("")
+              summary.append("### Failures")
+              for fname, msg in failures:
+                  summary.append(f"- **{fname}**: `{msg}`")
+
+          jacoco_xml = "flow/build/reports/jacoco/test/jacocoTestReport.xml"
+          if os.path.exists(jacoco_xml):
+              jroot = ET.parse(jacoco_xml).getroot()
+              summary.append("")
+              summary.append("## JaCoCo Coverage (`flow/`)")
+              summary.append("")
+              summary.append("| Source File | Line Coverage | Branch Coverage |")
+              summary.append("| :--- | ---: | ---: |")
+              for sf in sorted(jroot.findall(".//package/sourcefile"), key=lambda e: e.attrib["name"]):
+                  lc = next((c for c in sf.findall("counter") if c.attrib["type"] == "LINE"), None)
+                  bc = next((c for c in sf.findall("counter") if c.attrib["type"] == "BRANCH"), None)
+                  l_str = "n/a"
+                  if lc is not None:
+                      cov, mis = int(lc.attrib["covered"]), int(lc.attrib["missed"])
+                      tot = cov + mis
+                      l_str = f"{cov}/{tot} ({100.0 * cov / tot:.1f}%)" if tot else "n/a"
+                  b_str = "n/a"
+                  if bc is not None:
+                      cov, mis = int(bc.attrib["covered"]), int(bc.attrib["missed"])
+                      tot = cov + mis
+                      b_str = f"{cov}/{tot} ({100.0 * cov / tot:.1f}%)" if tot else "n/a"
+                  summary.append(f"| `{sf.attrib['name']}` | {l_str} | {b_str} |")
+              tl = next((c for c in jroot.findall("counter") if c.attrib["type"] == "LINE"), None)
+              tb = next((c for c in jroot.findall("counter") if c.attrib["type"] == "BRANCH"), None)
+              if tl is not None and tb is not None:
+                  lcov, lmis = int(tl.attrib["covered"]), int(tl.attrib["missed"])
+                  bcov, bmis = int(tb.attrib["covered"]), int(tb.attrib["missed"])
+                  ltot, btot = lcov + lmis, bcov + bmis
+                  summary.append(
+                      f"| **Total** | **{lcov}/{ltot} ({100.0 * lcov / ltot:.1f}%)** | "
+                      f"**{bcov}/{btot} ({100.0 * bcov / btot:.1f}%)** |"
+                  )
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(summary) + "\n")
+          PY
+
+      - name: Upload JUnit & JaCoCo HTML reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-and-coverage-reports
+          retention-days: 14
+          path: |
+            flow/build/reports/tests/test
+            flow/build/reports/jacoco/test/html
