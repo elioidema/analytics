@@ -1,9 +1,10 @@
 import { html, useEffect, useRef } from "../../vendor/htm-preact.mjs";
 import { formatValue } from "../metrics.js";
+import { PencilIcon } from "./Icons.js";
 
 const PALETTE = ["#2563eb", "#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
 
-export function ChartCard({ chart, onBucketClick, onEditYaml }) {
+export function ChartCard({ chart, formatOpts, onBucketClick, onEditYaml }) {
   const containerRef = useRef(null);
   const instanceRef = useRef(null);
 
@@ -40,7 +41,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
         color: PALETTE,
         tooltip: {
           trigger: "item",
-          formatter: (p) => `${p.name}: <b>${formatValue(p.value, primaryMetric.format)}</b> (${p.percent}%)`,
+          formatter: (p) => `${p.name}: <b>${formatValue(p.value, primaryMetric.format, formatOpts)}</b> (${p.percent}%)`,
         },
         legend: { bottom: 0, textStyle: { fontSize: 11 } },
         series: [
@@ -65,7 +66,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
         tooltip: {
           trigger: "axis",
           axisPointer: { type: "shadow" },
-          valueFormatter: (val) => formatValue(val, primaryMetric.format),
+          valueFormatter: (val) => formatValue(val, primaryMetric.format, formatOpts),
         },
         grid: { left: 110, right: 24, top: 14, bottom: 28 },
         xAxis: {
@@ -73,7 +74,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
           axisLabel: {
             fontSize: 11,
             color: "#64748b",
-            formatter: (v) => formatValue(v, primaryMetric.format),
+            formatter: (v) => formatValue(v, primaryMetric.format, formatOpts),
           },
           splitLine: { lineStyle: { color: "#f1f5f9" } },
         },
@@ -99,7 +100,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
         tooltip: {
           trigger: "axis",
           axisPointer: { type: isArea ? "line" : "shadow" },
-          valueFormatter: (val) => formatValue(val, primaryMetric.format),
+          valueFormatter: (val) => formatValue(val, primaryMetric.format, formatOpts),
         },
         legend: { bottom: 0, textStyle: { fontSize: 11 } },
         grid: { left: 64, right: 18, top: 18, bottom: 42 },
@@ -113,7 +114,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
           axisLabel: {
             fontSize: 11,
             color: "#64748b",
-            formatter: (v) => formatValue(v, primaryMetric.format),
+            formatter: (v) => formatValue(v, primaryMetric.format, formatOpts),
           },
           splitLine: { lineStyle: { color: "#f1f5f9" } },
         },
@@ -150,7 +151,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
           axisLabel: {
             fontSize: 11,
             color: "#64748b",
-            formatter: (v) => formatValue(v, primaryMetric.format),
+            formatter: (v) => formatValue(v, primaryMetric.format, formatOpts),
           },
           splitLine: { lineStyle: { color: "#f1f5f9" } },
         },
@@ -162,7 +163,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
           axisLabel: {
             fontSize: 11,
             color: "#64748b",
-            formatter: (v) => formatValue(v, m1?.format || "number"),
+            formatter: (v) => formatValue(v, m1?.format || "number", formatOpts),
           },
           splitLine: { show: false },
         });
@@ -172,7 +173,7 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
         animationDuration: 220,
         tooltip: {
           trigger: "axis",
-          valueFormatter: (val) => formatValue(val, primaryMetric.format),
+          valueFormatter: (val) => formatValue(val, primaryMetric.format, formatOpts),
         },
         legend: series.length > 1 ? { bottom: 0, textStyle: { fontSize: 11 } } : undefined,
         grid: { left: 64, right: hasSecondAxis ? 64 : 18, top: 18, bottom: series.length > 1 ? 42 : 34 },
@@ -193,14 +194,16 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
       const bucket = buckets[idx];
       if (bucket && onBucketClick) onBucketClick(def, bucket, params.seriesName);
     });
-  }, [chart, onBucketClick]);
+  }, [chart, formatOpts, onBucketClick]);
 
   return html`
     <div class="card">
       <div class="card-header">
         <span>${chart.def.title}</span>
         ${onEditYaml && html`
-          <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this chart's YAML">YAML</button>
+          <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this chart's YAML" aria-label="Edit this chart's YAML">
+            <${PencilIcon} />
+          </button>
         `}
       </div>
       <div class="chart-canvas" ref=${containerRef}></div>

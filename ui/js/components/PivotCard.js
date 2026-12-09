@@ -1,7 +1,8 @@
 import { html, useState } from "../../vendor/htm-preact.mjs";
 import { formatValue } from "../metrics.js";
+import { PencilIcon } from "./Icons.js";
 
-export function PivotCard({ pivot, onCellClick, onSingleRefine, onEditYaml }) {
+export function PivotCard({ pivot, formatOpts, onCellClick, onSingleRefine, onEditYaml }) {
   const { def, cols, rows } = pivot;
   const metrics = def.metrics || [{ id: "count", label: "Count", expr: "count()", format: "integer" }];
   const [activeMetricId, setActiveMetricId] = useState(metrics[0]?.id || "count");
@@ -19,12 +20,7 @@ export function PivotCard({ pivot, onCellClick, onSingleRefine, onEditYaml }) {
   return html`
     <section class="card">
       <div class="card-header">
-        <div>
-          <span>${def.title}</span>
-          <span style="margin-left:8px; font-size:11px; color:#64748b; font-weight:400;">
-            ${def.rows.label || def.rows.field} × ${def.cols.label || def.cols.field}
-          </span>
-        </div>
+        <span>${def.title}</span>
         <div style="display:flex; align-items:center; gap:8px;">
           ${metrics.length > 1 && html`
             <div class="pill-group">
@@ -39,7 +35,9 @@ export function PivotCard({ pivot, onCellClick, onSingleRefine, onEditYaml }) {
             </div>
           `}
           ${onEditYaml && html`
-            <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this pivot's YAML">YAML</button>
+            <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this pivot's YAML" aria-label="Edit this pivot's YAML">
+              <${PencilIcon} />
+            </button>
           `}
         </div>
       </div>
@@ -74,14 +72,14 @@ export function PivotCard({ pivot, onCellClick, onSingleRefine, onEditYaml }) {
                       class="td-num pivot-cell"
                       style=${intensity > 0 ? `background: rgba(37, 99, 235, ${intensity.toFixed(3)})` : ""}
                       onClick=${() => cell && onCellClick(def.rows.field, r.val, def.cols.field, c)}
-                      title=${cell ? `${r.val} × ${c}: ${formatValue(val, activeMetric.format)} (${cell.count.toLocaleString()} rows)` : "No records"}
+                      title=${cell ? `${r.val} × ${c}: ${formatValue(val, activeMetric.format, formatOpts)} (${cell.count.toLocaleString()} rows)` : "No records"}
                     >
-                      ${val !== null ? formatValue(val, activeMetric.format) : "—"}
+                      ${val !== null ? formatValue(val, activeMetric.format, formatOpts) : "—"}
                     </td>
                   `;
                 })}
                 <td class="td-num pivot-total-cell">
-                  ${formatValue(r.metrics[activeMetric.id], activeMetric.format)}
+                  ${formatValue(r.metrics[activeMetric.id], activeMetric.format, formatOpts)}
                 </td>
               </tr>
             `)}

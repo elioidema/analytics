@@ -1,5 +1,5 @@
-import { html, render, useState, useEffect, useCallback, useRef } from "../vendor/htm-preact.mjs";
-import { listProjects, listDashboards, loadDashboard, loadFlowYaml, listSchemaFields } from "./discovery.js";
+import { html, render, useState, useEffect, useCallback, useMemo, useRef } from "../vendor/htm-preact.mjs";
+import { listProjects, listDashboards, loadDashboard, loadEngineConfig, loadFlowYaml, listSchemaFields } from "./discovery.js";
 import { readUrlState, writeUrlState } from "./state.js";
 import {
   createInitialState,
@@ -8,16 +8,95 @@ import {
   buildCsvExportParams,
   parseSolrResponse,
 } from "./solr-compiler.js";
-import { formatValue } from "./metrics.js";
+import { formatValue, getFormatOptions } from "./metrics.js";
 import { ChartCard } from "./components/ChartCard.js";
 import { PivotCard } from "./components/PivotCard.js";
 import { YamlEditorDrawer } from "./components/YamlEditorDrawer.js";
+import { PencilIcon } from "./components/Icons.js";
+
+function getFieldLabel(dashboard, field) {
+  if (!field) return "";
+  const facet = (dashboard?.facets || []).find((f) => f.field === field);
+  if (facet?.label) return facet.label;
+  const col = (dashboard?.records_table?.columns || []).find((c) => c.field === field);
+  if (col?.label) return col.label;
+  for (const pv of dashboard?.pivots || []) {
+    if (pv.rows?.field === field && pv.rows?.label) return pv.rows.label;
+    if (pv.cols?.field === field && pv.cols?.label) return pv.cols.label;
+  }
+  return String(field)
+    .replace(/^(dim|hier|num|int|dt|txt|bool)_/i, "")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatDashboardName(fileName) {
+  if (!fileName) return "";
+  return String(fileName)
+    .replace(/\.(ya?ml|json)$/i, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatRangeChipLabel(dashboard, field, range, formatOpts) {
+  if (range?.label) return range.label;
+  const fDef = (dashboard?.facets || []).find((f) => f.field === field);
+  const start = range?.start;
+  const end = range?.end;
+  if (fDef?.type === "date_range" || field.startsWith("dt_")) {
+    const s = start && start !== "*" ? String(start).slice(0, 10) : "…";
+    const e = end && end !== "*" ? String(end).slice(0, 10) : "…";
+    return `${s} to ${e}`;
+  }
+  const isPlainNum = fDef?.format === "number" || fDef?.format === "integer";
+  const sym = isPlainNum ? "" : (formatOpts?.currencySymbol || "$");
+  const s = start !== undefined && start !== null && start !== "" && start !== "*" ? `${sym}${start}` : `${sym}0`;
+  const e = end !== undefined && end !== null && end !== "" && end !== "*" ? `${sym}${end}` : "∞";
+  return `${s} – ${e}`;
+}
+
+function formatInspectorValue(dashboard, field, value, formatOpts) {
+  if (value === null || value === undefined) return "—";
+  if (field.startsWith("hier_")) {
+    const arr = Array.isArray(value) ? value : [value];
+    const parsed = arr
+      .map((s) => String(s))
+      .map((s) => {
+        const idx = s.indexOf("/");
+        const depth = idx > 0 ? parseInt(s.slice(0, idx), 10) : -1;
+        return { depth: Number.isNaN(depth) ? -1 : depth, path: idx > 0 ? s.slice(idx + 1) : s };
+      })
+      .sort((a, b) => b.depth - a.depth);
+    if (parsed.length > 0 && parsed[0].depth >= 0) {
+      return parsed[0].path.replace(/\//g, " › ");
+    }
+  }
+  const col = (dashboard?.records_table?.columns || []).find((c) => c.field === field);
+  if (col?.format) {
+    return formatValue(value, col.format === "currency" ? "currency_full" : col.format, formatOpts);
+  }
+  if (field.startsWith("dt_") && !Array.isArray(value)) {
+    return formatValue(value, "date", formatOpts);
+  }
+  return Array.isArray(value) ? value.join(", ") : String(value);
+}
+
+function formatSortLabel(dashboard, sortStr) {
+  if (!sortStr) return "";
+  const parts = String(sortStr).trim().split(/\s+/);
+  const field = parts[0];
+  const dir = (parts[1] || "").toLowerCase();
+  if (field === "score") return dir ? `Relevance ${dir}` : "Relevance";
+  const label = getFieldLabel(dashboard, field);
+  return dir ? `${label} ${dir}` : label;
+}
 
 function App() {
   const initialUrl = useRef(readUrlState());
   const pendingUrlNav = useRef(initialUrl.current.nav);
   const initialYamlParam = useRef(new URLSearchParams(window.location.search).get("yaml"));
 
+  const [engineConfig, setEngineConfig] = useState({});
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState("");
   const [dashboards, setDashboards] = useState([]);
@@ -53,8 +132,9 @@ function App() {
   const presetInputRef = useRef(null);
   const presetNoticeTimer = useRef(null);
 
-  // 1. Discover projects from Solr cores on startup (honoring ?p= from URL)
+  // 1. Load engine defaults & discover projects from Solr cores on startup (honoring ?p= from URL)
   useEffect(() => {
+    loadEngineConfig().then(setEngineConfig);
     listProjects()
       .then((list) => {
         setProjects(list);
@@ -177,6 +257,11 @@ function App() {
     };
   }, [showToolsMenu]);
 
+  const formatOpts = useMemo(
+    () => getFormatOptions(dashboard, engineConfig),
+    [dashboard, engineConfig]
+  );
+
   // 4. Execute Solr JSON Facet query whenever dashboard or navState changes
   useEffect(() => {
     if (!project || !dashboard || !navState) return;
@@ -205,7 +290,7 @@ function App() {
       .then((raw) => {
         if (controller.signal.aborted) return;
         setRoundTripMs(Math.round(performance.now() - t0));
-        setResult(parseSolrResponse(dashboard, raw, derivedMap, navState));
+        setResult(parseSolrResponse(dashboard, raw, derivedMap, navState, formatOpts));
       })
       .catch((e) => {
         if (e.name !== "AbortError" && !controller.signal.aborted) setError(e.message);
@@ -215,7 +300,7 @@ function App() {
       });
 
     return () => controller.abort();
-  }, [project, dashFile, dashboard, navState]);
+  }, [project, dashFile, dashboard, navState, formatOpts]);
 
   const toggleTerm = useCallback((field, val) => {
     setNavState((prev) => {
@@ -281,7 +366,9 @@ function App() {
     } else {
       const start = rawMin !== "" ? Number(rawMin) : "*";
       const end = rawMax !== "" ? Number(rawMax) : "*";
-      const label = `${rawMin || "0"} – ${rawMax || "∞"}`;
+      const isPlainNum = def.format === "number" || def.format === "integer";
+      const sym = isPlainNum ? "" : formatOpts.currencySymbol;
+      const label = `${sym}${rawMin || "0"} – ${rawMax ? `${sym}${rawMax}` : "∞"}`;
       setNavState((prev) => ({
         ...prev,
         rangeFilters: { ...prev.rangeFilters, [def.field]: { start, end, label, inclusive: true } },
@@ -404,7 +491,7 @@ function App() {
     if ((chartDef.type === "stacked_bar" || chartDef.type === "stacked_area") && chartDef.stack_by?.field && seriesName) {
       toggleTerm(chartDef.stack_by.field, String(seriesName));
     }
-    if (cf.type === "terms") {
+    if (!cf.type || cf.type === "terms") {
       toggleTerm(cf.field, String(bucket.val));
     } else if (cf.type === "date_range") {
       const startIso = String(bucket.val);
@@ -467,7 +554,7 @@ function App() {
         const raw = await resp.json();
         const dims = [];
         const facetFields = raw.facet_counts?.facet_fields || {};
-        for (const f of (dashboard.facets || []).filter((x) => x.type === "terms").slice(0, 3)) {
+        for (const f of (dashboard.facets || []).filter((x) => !x.type || x.type === "terms").slice(0, 3)) {
           const pairs = facetFields[f.field] || [];
           for (let i = 0; i < pairs.length; i += 2) {
             dims.push({ field: f.field, label: f.label, val: String(pairs[i]), count: Number(pairs[i + 1]) });
@@ -491,6 +578,11 @@ function App() {
   const handleApplyDashboard = useCallback((nextDash) => {
     setDashboard(nextDash);
     setIsDirty(true);
+  }, []);
+
+  const handleMarkSaved = useCallback((savedDash) => {
+    setSavedDashboard(savedDash);
+    setIsDirty(false);
   }, []);
 
   const handleResetDashboard = useCallback(() => {
@@ -594,10 +686,6 @@ function App() {
         continue;
       }
       currentRow.push(item);
-      if (item.def?.newline) {
-        chartRows.push(currentRow);
-        currentRow = [];
-      }
     }
     if (currentRow.length > 0) chartRows.push(currentRow);
   }
@@ -621,7 +709,7 @@ function App() {
 
         ${dashboards.length > 0 && html`
           <select value=${dashFile} onChange=${(e) => setDashFile(e.target.value)} title="Dashboard Definition">
-            ${dashboards.map((f) => html`<option value=${f}>${f}</option>`)}
+            ${dashboards.map((f) => html`<option value=${f}>${formatDashboardName(f)}</option>`)}
           </select>
         `}
 
@@ -785,17 +873,19 @@ function App() {
                         onClick=${() => toggleFacetSort(def.field, activeSort)}
                         title="Toggle sort between Metric and Count"
                       >
-                        ${activeSort === "metric_desc" ? "By $" : "By #"}
+                        ${activeSort === "metric_desc"
+                          ? (def.metric_format && def.metric_format !== "currency" ? "By Val" : `By ${formatOpts.currencySymbol}`)
+                          : "By #"}
                       </button>
                     `}
-                    <span class="facet-badge">
-                      ${def.type === "hierarchy" ? "Hierarchy" : def.multi_select === "OR" ? "Multi-OR" : def.type}
-                    </span>
                     <button
                       class="yaml-edit-btn"
                       onClick=${() => setEditorTarget({ mode: "component", section: "facets", index: facetIdx, title: `Facet: ${def.label}` })}
                       title="Edit this facet's YAML"
-                    >YAML</button>
+                      aria-label="Edit this facet's YAML"
+                    >
+                      <${PencilIcon} />
+                    </button>
                   </div>
                 </div>
 
@@ -885,7 +975,7 @@ function App() {
                         </div>
                         <div class="facet-item-right">
                           ${b.metricVal !== null && html`
-                            <span class="facet-metric">${formatValue(b.metricVal, "currency")}</span>
+                            <span class="facet-metric">${formatValue(b.metricVal, def.metric_format || "currency", formatOpts)}</span>
                           `}
                           <span>${b.count.toLocaleString()}</span>
                         </div>
@@ -938,24 +1028,27 @@ function App() {
               `}
               ${Object.entries(navState.hierFilter).map(([field, val]) => html`
                 <span class="chip">
-                  ${field}: ${val.slice(val.indexOf("/") + 1)}
+                  ${getFieldLabel(dashboard, field)}: ${val.slice(val.indexOf("/") + 1).replace(/\//g, " › ")}
                   <button onClick=${() => setHierarchy(field, null)}>×</button>
                 </span>
               `)}
               ${Object.entries(navState.filters).flatMap(([field, vals]) =>
                 vals.map((v) => html`
                   <span class="chip">
-                    ${field}: ${v}
+                    ${getFieldLabel(dashboard, field)}: ${v}
                     <button onClick=${() => toggleTerm(field, v)}>×</button>
                   </span>
                 `)
               )}
-              ${Object.entries(navState.rangeFilters).map(([field, r]) => html`
-                <span class="chip">
-                  ${field}: ${r.label}
-                  <button onClick=${() => toggleRange(field, r.start, r.end, r.label)}>×</button>
-                </span>
-              `)}
+              ${Object.entries(navState.rangeFilters).map(([field, r]) => {
+                const chipLabel = formatRangeChipLabel(dashboard, field, r, formatOpts);
+                return html`
+                  <span class="chip">
+                    ${getFieldLabel(dashboard, field)}: ${chipLabel}
+                    <button onClick=${() => toggleRange(field, r.start, r.end, r.label)}>×</button>
+                  </span>
+                `;
+              })}
               <button class="btn" style="margin-left:auto;" onClick=${clearAll}>Clear All</button>
             </div>
           `}
@@ -1020,19 +1113,19 @@ function App() {
           <!-- KPI Strip -->
           ${result?.kpis?.length > 0 && html`
             <section class="kpi-section">
-              <div class="section-bar">
-                <span class="section-bar-label">Key Metrics (KPIs)</span>
-                <button
-                  class="yaml-edit-btn"
-                  onClick=${() => setEditorTarget({ mode: "component", section: "kpis", title: "KPIs Block" })}
-                  title="Edit KPIs YAML"
-                >YAML</button>
-              </div>
+              <button
+                class="yaml-edit-btn kpi-edit-btn"
+                onClick=${() => setEditorTarget({ mode: "component", section: "kpis", title: "KPIs Block" })}
+                title="Edit KPIs YAML"
+                aria-label="Edit KPIs YAML"
+              >
+                <${PencilIcon} />
+              </button>
               <div class="kpi-grid">
                 ${result.kpis.map((k) => html`
                   <div class="kpi-card" key=${k.id}>
                     <div class="kpi-label">${k.label}</div>
-                    <div class="kpi-value">${formatValue(k.value, k.format)}</div>
+                    <div class="kpi-value">${formatValue(k.value, k.format, formatOpts)}</div>
                     ${k.shareOfTotal !== null && k.shareOfTotal !== undefined && html`
                       <div class="kpi-share">${(k.shareOfTotal * 100).toFixed(1)}% of total</div>
                     `}
@@ -1053,6 +1146,7 @@ function App() {
                         <${ChartCard}
                           key=${ch.def.id || ch.chartIndex}
                           chart=${ch}
+                          formatOpts=${formatOpts}
                           onBucketClick=${handleChartClick}
                           onEditYaml=${() => setEditorTarget({
                             mode: "component",
@@ -1073,6 +1167,7 @@ function App() {
                 <${PivotCard}
                   key=${pv.def.id || `pivot-${pivotIdx}`}
                   pivot=${pv}
+                  formatOpts=${formatOpts}
                   onCellClick=${refinePair}
                   onSingleRefine=${toggleTerm}
                   onEditYaml=${() => setEditorTarget({
@@ -1086,6 +1181,8 @@ function App() {
             }
 
             if (sec === "records_table" && result && dashboard?.records_table) {
+              const sortField = String(navState.sort || "").trim().split(/\s+/)[0];
+              const isColumnSorted = (dashboard.records_table.columns || []).some((c) => c.field === sortField);
               return html`
                 <section class="card" key="sec-records-table">
                   <div class="card-header">
@@ -1093,9 +1190,11 @@ function App() {
                       ${`${navState?.rollup ? "Rolled-Up Entities" : "Matching Records"} (${result.numFound.toLocaleString()})`}
                     </span>
                     <div style="display:flex; align-items:center; gap:8px;">
-                      <span style="font-size:12px; color:#64748b; font-weight:400;">
-                        Sort: ${navState.sort}
-                      </span>
+                      ${navState.sort && !isColumnSorted && html`
+                        <span style="font-size:12px; color:#64748b; font-weight:400;">
+                          Sort: ${formatSortLabel(dashboard, navState.sort)}
+                        </span>
+                      `}
                       <button class="btn" disabled=${exporting} onClick=${handleExportCsv} title="Download up to 50,000 filtered rows directly from Solr as CSV">
                         ${exporting ? "Exporting..." : "Export CSV"}
                       </button>
@@ -1103,7 +1202,10 @@ function App() {
                         class="yaml-edit-btn"
                         onClick=${() => setEditorTarget({ mode: "component", section: "records_table", title: "Records Table" })}
                         title="Edit records_table YAML"
-                      >YAML</button>
+                        aria-label="Edit records_table YAML"
+                      >
+                        <${PencilIcon} />
+                      </button>
                     </div>
                   </div>
                   <div class="table-wrap">
@@ -1130,7 +1232,7 @@ function App() {
                                   ${hlVal
                                     ? renderHighlighted(hlVal)
                                     : col.format
-                                      ? formatValue(rawVal, col.format === "currency" ? "currency_full" : col.format)
+                                      ? formatValue(rawVal, col.format === "currency" ? "currency_full" : col.format, formatOpts)
                                       : (rawVal ?? "—")}
                                 </td>
                               `;
@@ -1179,12 +1281,12 @@ function App() {
                 <tbody>
                   ${Object.entries(selectedDoc)
                     .filter(([k]) => k !== "_version_")
-                    .sort(([a], [b]) => a.localeCompare(b))
+                    .sort(([a], [b]) => getFieldLabel(dashboard, a).localeCompare(getFieldLabel(dashboard, b)))
                     .map(([k, v]) => html`
                       <tr key=${k}>
-                        <td class="inspector-key">${k}</td>
+                        <td class="inspector-key" title=${k}>${getFieldLabel(dashboard, k)}</td>
                         <td class="inspector-val">
-                          ${Array.isArray(v) ? v.join("  |  ") : String(v)}
+                          ${formatInspectorValue(dashboard, k, v, formatOpts)}
                         </td>
                       </tr>
                     `)}
@@ -1207,6 +1309,7 @@ function App() {
         onClose=${() => setEditorTarget(null)}
         onSwitchTarget=${(next) => setEditorTarget(next)}
         onApplyDashboard=${handleApplyDashboard}
+        onMarkSaved=${handleMarkSaved}
         onResetDashboard=${handleResetDashboard}
         onUpdateFlowYaml=${(txt) => setFlowYamlText(txt)}
       />

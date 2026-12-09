@@ -314,16 +314,6 @@ body {
   color: #334155;
 }
 
-.facet-badge {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--primary);
-  background: var(--primary-soft);
-  padding: 1px 6px;
-  border-radius: 999px;
-  text-transform: none;
-}
-
 .facet-search {
   width: calc(100% - 16px);
   margin: 8px 8px 4px;
@@ -735,36 +725,43 @@ tbody tr:hover { background: #f8fafc; }
 .ta-count { font-size: 11.5px; color: var(--muted); }
 .hl-mark { background: #fef08a; color: #0f172a; padding: 0 2px; border-radius: 2px; }
 
-/* Component YAML Edit Button & Section Bar */
-.section-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
+/* Component YAML Edit Button & KPI Edit Trigger */
+.kpi-section {
+  position: relative;
 }
-.section-bar-label {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+.kpi-edit-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  background: rgba(255, 255, 255, 0.85);
 }
 .yaml-edit-btn {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: #475569;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 5px;
   cursor: pointer;
-  text-transform: uppercase;
+  opacity: 0.35;
+  transition: opacity 0.14s ease, background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.facet-card:hover .yaml-edit-btn,
+.card:hover .yaml-edit-btn,
+.kpi-section:hover .yaml-edit-btn,
+.yaml-edit-btn:hover,
+.yaml-edit-btn:focus-visible {
+  opacity: 1;
 }
 .yaml-edit-btn:hover {
-  background: #0f172a;
-  color: #38bdf8;
-  border-color: #0f172a;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: var(--primary-border);
 }
 
 /* YAML Editor Slide-Over Drawer */
@@ -814,30 +811,18 @@ tbody tr:hover { background: #f8fafc; }
   border-radius: 999px;
   font-weight: 700;
 }
-.drawer-tabs {
+.drawer-add-strip {
   display: flex;
-  gap: 4px;
-  padding: 8px 14px 0;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
   background: var(--surface-alt);
   border-bottom: 1px solid var(--border);
 }
-.drawer-tab {
-  border: 1px solid transparent;
-  border-bottom: none;
-  background: transparent;
-  color: var(--muted);
-  padding: 6px 12px;
-  font-size: 12px;
+.drawer-add-label {
+  font-size: 11px;
   font-weight: 600;
-  border-radius: 6px 6px 0 0;
-  cursor: pointer;
-}
-.drawer-tab:hover { color: var(--text); }
-.drawer-tab.active {
-  background: var(--surface);
-  color: var(--primary);
-  border-color: var(--border);
-  margin-bottom: -1px;
+  color: var(--muted);
 }
 .drawer-body {
   flex: 1;
@@ -903,12 +888,24 @@ tbody tr:hover { background: #f8fafc; }
   color: #fff;
 }
 .btn-save:hover { background: #047857; }
-.btn-danger {
-  color: var(--danger);
-  border-color: #fecaca;
+.icon-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #fecaca;
   background: #fff;
+  color: var(--danger);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
-.btn-danger:hover { background: #fef2f2; }
+.icon-danger-btn:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
 .drawer-hint {
   padding: 8px 14px;
   background: #fffbeb;
@@ -1076,13 +1073,6 @@ tbody tr:hover { background: #f8fafc; }
 .range-go-btn:hover { background: #1d4ed8; }
 
 /* Drawer Quick Add & Live Schema Field Picker */
-.drawer-add-bar {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-bottom: 5px;
-}
 .mini-add-btn {
   border: 1px solid var(--primary-border);
   background: var(--primary-soft);
