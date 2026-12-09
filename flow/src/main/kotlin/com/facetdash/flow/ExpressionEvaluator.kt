@@ -2,6 +2,8 @@ package com.facetdash.flow
 
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.Year
+import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
@@ -231,6 +233,8 @@ object ExpressionCompiler {
                 val idx = requireCol(unquote(args[0]), headerIndex)
                 val pattern = if (args.size > 1) unquote(args[1]) else "yyyy-MM-dd"
                 val hasTime = pattern.contains('H') || pattern.contains('h')
+                val hasDay = pattern.contains('d')
+                val hasMonth = pattern.contains('M')
                 val formatter = DateTimeFormatter.ofPattern(pattern)
                 if (pattern == "yyyy-MM-dd") {
                     val fn: (Array<String>) -> Any? = { row ->
@@ -249,6 +253,20 @@ object ExpressionCompiler {
                         else LocalDateTime.parse(raw, formatter).atOffset(ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT)
                     }
                     fn
+                } else if (!hasDay && hasMonth) {
+                    val fn: (Array<String>) -> Any? = { row ->
+                        val raw = row.getOrNull(idx)?.trim()
+                        if (raw.isNullOrEmpty()) null
+                        else YearMonth.parse(raw, formatter).atDay(1).atStartOfDay(ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT)
+                    }
+                    fn
+                } else if (!hasDay && !hasMonth) {
+                    val fn: (Array<String>) -> Any? = { row ->
+                        val raw = row.getOrNull(idx)?.trim()
+                        if (raw.isNullOrEmpty()) null
+                        else Year.parse(raw, formatter).atDay(1).atStartOfDay(ZoneOffset.UTC).format(DateTimeFormatter.ISO_INSTANT)
+                    }
+                    fn
                 } else {
                     val fn: (Array<String>) -> Any? = { row ->
                         val raw = row.getOrNull(idx)?.trim()
@@ -257,6 +275,32 @@ object ExpressionCompiler {
                     }
                     fn
                 }
+            }
+            "truncdate", "datetrunc" -> {
+                val idx = requireCol(unquote(args[0]), headerIndex)
+                val grain = unquote(args[1]).lowercase()
+                val pattern = if (args.size > 2) unquote(args[2]) else "yyyy-MM-dd"
+                val formatter = DateTimeFormatter.ofPattern(pattern)
+                val hasDay = pattern.contains('d')
+                val hasMonth = pattern.contains('M')
+                val fn: (Array<String>) -> Any? = { row ->
+                    val raw = row.getOrNull(idx)?.trim()
+                    if (raw.isNullOrEmpty()) {
+                        null
+                    } else {
+                        val date = when {
+                            pattern == "yyyy-MM-dd" && raw.length >= 10 && raw[4] == '-' && raw[7] == '-' ->
+                                LocalDate.parse(raw.substring(0, 10))
+                            !hasDay && hasMonth -> YearMonth.parse(raw, formatter).atDay(1)
+                            !hasDay && !hasMonth -> Year.parse(raw, formatter).atDay(1)
+                            else -> LocalDate.parse(raw, formatter)
+                        }
+                        HierarchyEnricher.truncateDate(date, grain)
+                            .atStartOfDay(ZoneOffset.UTC)
+                            .format(DateTimeFormatter.ISO_INSTANT)
+                    }
+                }
+                fn
             }
             else -> error("Unknown mapping function: $fnName")
         }

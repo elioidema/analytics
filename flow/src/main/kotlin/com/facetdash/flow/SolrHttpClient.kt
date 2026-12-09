@@ -119,16 +119,21 @@ class SolrHttpClient(
     }
 
     fun deleteAll(coreName: String) {
-        val body = """{"delete":{"query":"*:*"}}""".toByteArray(StandardCharsets.UTF_8)
+        deleteByQuery(coreName, "*:*", commit = true)
+    }
+
+    fun deleteByQuery(coreName: String, query: String, commit: Boolean = false) {
+        val body = mapper.writeValueAsBytes(mapOf("delete" to mapOf("query" to query)))
+        val qs = if (commit) "?commit=true" else "?commit=false"
         val req = HttpRequest.newBuilder()
-            .uri(URI.create("$solrUrl/${encode(coreName)}/update?commit=true"))
+            .uri(URI.create("$solrUrl/${encode(coreName)}/update$qs"))
             .header("Content-Type", "application/json")
             .timeout(Duration.ofMinutes(2))
             .POST(HttpRequest.BodyPublishers.ofByteArray(body))
             .build()
         val resp = client.send(req, HttpResponse.BodyHandlers.ofString())
         if (resp.statusCode() != 200) {
-            error("Solr deleteAll failed (${resp.statusCode()}): ${resp.body()}")
+            error("Solr deleteByQuery($query) failed (${resp.statusCode()}): ${resp.body()}")
         }
     }
 

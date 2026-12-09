@@ -83,7 +83,8 @@ class CsvIngestor(
         val flushIntervalMsOverride: Long? = null,
         val flushBatchSizeOverride: Int? = null,
         val maxEventsOverride: Long? = null,
-        val stdinStream: InputStream = System.`in`
+        val stdinStream: InputStream = System.`in`,
+        val configFile: String? = null
     )
 
     data class IngestResult(
@@ -109,26 +110,84 @@ class CsvIngestor(
 
     fun run(projectName: String, projectDir: Path, options: RunOptions = RunOptions()): IngestResult {
         val flowDir = projectDir.resolve("flow")
+        val flowFiles = FlowConfigLoader.resolveFlowFiles(flowDir, options.configFile)
+        if (flowFiles.size == 1) {
+            return runSingleFile(projectName, projectDir, flowFiles.first(), options, isSingleFileRun = options.configFile != null)
+        }
+        require(!options.useStdin && !options.streamOverride) {
+            "Multi-fact project '$projectName' has ${flowFiles.size} flow files (${flowFiles.joinToString { it.fileName.toString() }}). Pass --file <name.yaml> when using --stdin or --stream."
+        }
+        var totalRows = 0L
+        var filteredRows = 0L
+        var badRows = 0L
+        var filesProcessed = 0
+        var anySwapped = false
+        var streamSec = 0.0
+        var commitSec = 0.0
+        var totalSec = 0.0
+        var lastWm: String? = null
+        for (f in flowFiles) {
+            val r = runSingleFile(projectName, projectDir, f, options, isSingleFileRun = false)
+            totalRows += r.totalRows
+            filteredRows += r.filteredRows
+            badRows += r.badRows
+            filesProcessed += r.filesProcessed
+            anySwapped = anySwapped || r.swapped
+            streamSec += r.streamSeconds
+            commitSec += r.commitSeconds
+            totalSec += r.totalSeconds
+            if (r.newWatermark != null) lastWm = r.newWatermark
+        }
+        return IngestResult(totalRows, filteredRows, badRows, filesProcessed, anySwapped, streamSec, commitSec, totalSec, lastWm)
+    }
+
+    private fun runSingleFile(
+        projectName: String,
+        projectDir: Path,
+        configFile: Path,
+        options: RunOptions,
+        isSingleFileRun: Boolean
+    ): IngestResult {
+        val flowDir = projectDir.resolve("flow")
         val dataDir = projectDir.resolve("data")
-        val configFile = flowDir.resolve("flow.yaml")
         require(Files.exists(configFile)) { "Missing flow config: $configFile" }
 
         val config = FlowConfigLoader.load(configFile)
+        val factName = FlowConfigLoader.effectiveFactName(configFile, config)
+        val mergedHierarchies = FlowConfigLoader.loadMergedHierarchies(flowDir, config)
+        val enricher = HierarchyEnricher.build(flowDir, mergedHierarchies)
+
         val useStdin = options.useStdin || (config.jsonl?.file?.trim() == "-")
         if (!useStdin) {
             require(config.activeSourceCount() == 1) {
-                "flow.yaml must define exactly one source block: 'csv:', 'jsonl:', 'jdbc:', or 'command:'"
+                "${configFile.fileName} must define exactly one source block: 'csv:', 'jsonl:', 'jdbc:', or 'command:'"
             }
         }
 
         val isStreaming = options.streamOverride || (config.stream?.enabled == true)
         var mode = config.mode.lowercase()
-        if (isStreaming && mode == "swap") {
+        if (factName != null && mode == "replace") {
+            mode = "replace_fact"
+        }
+        if (factName != null && mode == "swap") {
+            if (isSingleFileRun) {
+                error("Cannot use 'mode: swap' with --file on a single fact '$factName' (swap replaces the whole core). Use 'mode: replace_fact' or 'mode: upsert'.")
+            } else {
+                println("   Note: fact '$factName' uses 'replace_fact' instead of 'swap' so sibling facts in '$projectName' are preserved.")
+                mode = "replace_fact"
+            }
+        }
+        if (mode == "replace_fact") {
+            require(factName != null) {
+                "'mode: replace_fact' requires 'fact: <name>' in ${configFile.fileName} (or a named fact file like actuals.yaml)."
+            }
+        }
+        if (isStreaming && (mode == "swap" || mode == "replace_fact")) {
             if (options.streamOverride) {
-                println("   Note: --stream overrides mode 'swap' -> 'upsert' for live ingestion.")
+                println("   Note: --stream overrides mode '$mode' -> 'upsert' for live ingestion.")
                 mode = "upsert"
             } else {
-                error("Streaming mode (stream.enabled: true) cannot use 'mode: swap'. Set 'mode: upsert' in flow.yaml.")
+                error("Streaming mode (stream.enabled: true) cannot use 'mode: $mode'. Set 'mode: upsert' in ${configFile.fileName}.")
             }
         }
 
@@ -138,8 +197,8 @@ class CsvIngestor(
             TransformCompiler.compile(scriptPath)
         }
 
-        // Read incremental watermark if configured on JDBC or command plugin
-        val watermarkFile = dataDir.resolve(".watermark")
+        // Read incremental watermark if configured on JDBC or command plugin (scoped per fact when multi-fact)
+        val watermarkFile = if (factName != null) dataDir.resolve(".watermark_$factName") else dataDir.resolve(".watermark")
         val watermarkColumn = if (!useStdin) (config.jdbc?.watermarkColumn ?: config.command?.watermarkColumn) else null
         val watermarkInitial = config.jdbc?.watermarkInitial ?: config.command?.watermarkInitial ?: "0"
         val activeWatermark: String? = watermarkColumn?.let {
@@ -157,6 +216,8 @@ class CsvIngestor(
                 dataDir = dataDir,
                 watermarkFile = watermarkFile,
                 config = config,
+                factName = factName,
+                enricher = enricher,
                 mode = mode,
                 useStdin = useStdin,
                 watermarkColumn = watermarkColumn,
@@ -168,10 +229,11 @@ class CsvIngestor(
 
         val csvFiles = if (!useStdin) config.csv?.let { CsvFileResolver.resolve(flowDir, it.file) } ?: emptyList() else emptyList()
         val jsonlFiles = if (!useStdin) config.jsonl?.let { CsvFileResolver.resolve(flowDir, it.file) } ?: emptyList() else emptyList()
+        val factTag = if (factName != null) " [fact=$factName]" else ""
 
         when {
             useStdin -> {
-                println("== Running JSONL stdin flow for project '$projectName' ==")
+                println("== Running JSONL stdin flow for project '$projectName'$factTag ==")
                 println(
                     String.format(
                         Locale.US,
@@ -182,7 +244,7 @@ class CsvIngestor(
             }
             config.csv != null -> {
                 val totalBytes = csvFiles.sumOf { Files.size(it) }
-                println("== Running CSV flow for project '$projectName' ==")
+                println("== Running CSV flow for project '$projectName'$factTag ==")
                 println(
                     String.format(
                         Locale.US,
@@ -193,7 +255,7 @@ class CsvIngestor(
             }
             config.jsonl != null -> {
                 val totalBytes = jsonlFiles.sumOf { Files.size(it) }
-                println("== Running JSONL flow for project '$projectName' ==")
+                println("== Running JSONL flow for project '$projectName'$factTag ==")
                 println(
                     String.format(
                         Locale.US,
@@ -203,7 +265,7 @@ class CsvIngestor(
                 )
             }
             config.jdbc != null -> {
-                println("== Running JDBC SQL flow for project '$projectName' ==")
+                println("== Running JDBC SQL flow for project '$projectName'$factTag ==")
                 val wmInfo = if (watermarkColumn != null) " | Watermark($watermarkColumn)>$activeWatermark" else ""
                 println(
                     String.format(
@@ -214,7 +276,7 @@ class CsvIngestor(
                 )
             }
             config.command != null -> {
-                println("== Running command plugin flow for project '$projectName' ==")
+                println("== Running command plugin flow for project '$projectName'$factTag ==")
                 val wmInfo = if (watermarkColumn != null) " | Watermark($watermarkColumn)>$activeWatermark" else ""
                 println(
                     String.format(
@@ -268,6 +330,11 @@ class CsvIngestor(
                 print("   Clearing existing index... ")
                 solr.deleteAll(projectName)
                 println("done.")
+            } else if (mode == "replace_fact" && factName != null) {
+                val escapedFact = factName.replace("\\", "\\\\").replace("\"", "\\\"")
+                print("   Staging atomic replace for fact '$factName' (uncommitted deleteByQuery)... ")
+                solr.deleteByQuery(projectName, """dim_fact_type:"$escapedFact"""", commit = false)
+                println("done.")
             }
         }
 
@@ -301,6 +368,8 @@ class CsvIngestor(
         val baos = ByteArrayOutputStream(batchSize * 256)
         var gen: JsonGenerator = startBatch(baos)
 
+        val needsDocMap = (rowTransform != null) || !enricher.isEmpty || (factName != null)
+
         fun emitRow(
             sourceLabel: String,
             rowBuffer: Array<String>,
@@ -316,15 +385,25 @@ class CsvIngestor(
                     return
                 }
 
-                if (rowTransform != null && docMap != null) {
+                if (needsDocMap && docMap != null) {
                     docMap.clear()
                     for (f in fieldNames.indices) {
                         val value = evaluators[f](rowBuffer)
                         if (value != null) docMap[fieldNames[f]] = value
                     }
-                    if (!rowTransform.transform(docMap)) {
+                    if (rowTransform != null && !rowTransform.transform(docMap)) {
                         stats.filteredRows++
                         return
+                    }
+                    if (!enricher.isEmpty) {
+                        enricher.enrich(docMap)
+                    }
+                    if (factName != null) {
+                        docMap.putIfAbsent("dim_fact_type", factName)
+                        val rawId = docMap["id"]?.toString()
+                        if (!rawId.isNullOrEmpty() && !rawId.startsWith("$factName::")) {
+                            docMap["id"] = "$factName::$rawId"
+                        }
                     }
                     gen.writeStartObject()
                     for ((k, v) in docMap) {
@@ -383,15 +462,15 @@ class CsvIngestor(
                     sourcesProcessed = 1
                     val cs = Charset.forName(config.jsonl?.charset ?: "UTF-8")
                     val reader = BufferedReader(InputStreamReader(options.stdinStream, cs))
-                    streamJsonlReader(reader, "stdin", config, rowTransform != null, stats, null, null, 0L, ::emitRow)
+                    streamJsonlReader(reader, "stdin", config, needsDocMap, stats, null, null, 0L, ::emitRow)
                 }
                 config.csv != null -> {
                     sourcesProcessed = csvFiles.size
-                    streamCsvSources(config, config.csv, csvFiles, rowTransform != null, ::emitRow)
+                    streamCsvSources(config, config.csv, csvFiles, needsDocMap, ::emitRow)
                 }
                 config.jsonl != null -> {
                     sourcesProcessed = jsonlFiles.size
-                    streamJsonlSources(config, config.jsonl, jsonlFiles, rowTransform != null, stats, ::emitRow)
+                    streamJsonlSources(config, config.jsonl, jsonlFiles, needsDocMap, stats, ::emitRow)
                 }
                 config.command != null -> {
                     sourcesProcessed = 1
@@ -401,7 +480,7 @@ class CsvIngestor(
                         config = config,
                         cmdCfg = config.command,
                         activeWatermark = activeWatermark,
-                        hasTransform = rowTransform != null,
+                        hasTransform = needsDocMap,
                         stats = stats,
                         stopRequested = null,
                         maxEvents = 0L,
@@ -411,7 +490,7 @@ class CsvIngestor(
                 }
                 else -> {
                     sourcesProcessed = 1
-                    streamJdbcSource(flowDir, config, config.jdbc!!, activeWatermark, rowTransform != null, stats, ::emitRow)
+                    streamJdbcSource(flowDir, config, config.jdbc!!, activeWatermark, needsDocMap, stats, ::emitRow)
                 }
             }
 
@@ -465,6 +544,7 @@ class CsvIngestor(
             println("   Updated watermark ($watermarkColumn) -> $wm")
         }
 
+        enricher.reportWarnings()
         val totalSec = (System.nanoTime() - startNs) / 1_000_000_000.0
         val rate = if (totalSec > 0) stats.indexedRows / totalSec else 0.0
         println(
@@ -540,6 +620,8 @@ class CsvIngestor(
         dataDir: Path,
         watermarkFile: Path,
         config: FlowConfig,
+        factName: String?,
+        enricher: HierarchyEnricher,
         mode: String,
         useStdin: Boolean,
         watermarkColumn: String?,
@@ -636,6 +718,8 @@ class CsvIngestor(
         }, "facetdash-stream-shutdown")
         runCatching { Runtime.getRuntime().addShutdownHook(shutdownHook) }
 
+        val needsDocMap = (rowTransform != null) || !enricher.isEmpty || (factName != null)
+
         fun emitStreamRow(
             sourceLabel: String,
             rowBuffer: Array<String>,
@@ -652,15 +736,25 @@ class CsvIngestor(
                 }
                 var shouldFlush = false
                 synchronized(batchLock) {
-                    if (rowTransform != null && docMap != null) {
+                    if (needsDocMap && docMap != null) {
                         docMap.clear()
                         for (f in fieldNames.indices) {
                             val value = evaluators[f](rowBuffer)
                             if (value != null) docMap[fieldNames[f]] = value
                         }
-                        if (!rowTransform.transform(docMap)) {
+                        if (rowTransform != null && !rowTransform.transform(docMap)) {
                             stats.filteredRows++
                             return
+                        }
+                        if (!enricher.isEmpty) {
+                            enricher.enrich(docMap)
+                        }
+                        if (factName != null) {
+                            docMap.putIfAbsent("dim_fact_type", factName)
+                            val rawId = docMap["id"]?.toString()
+                            if (!rawId.isNullOrEmpty() && !rawId.startsWith("$factName::")) {
+                                docMap["id"] = "$factName::$rawId"
+                            }
                         }
                         gen.writeStartObject()
                         for ((k, v) in docMap) {
@@ -698,7 +792,7 @@ class CsvIngestor(
             if (useStdin) {
                 val cs = Charset.forName(config.jsonl?.charset ?: "UTF-8")
                 val reader = BufferedReader(InputStreamReader(options.stdinStream, cs))
-                streamJsonlReader(reader, "stdin", config, rowTransform != null, stats, null, stopRequested, maxEvents, ::emitStreamRow)
+                streamJsonlReader(reader, "stdin", config, needsDocMap, stats, null, stopRequested, maxEvents, ::emitStreamRow)
             } else {
                 streamCommandSource(
                     projectName = projectName,
@@ -706,7 +800,7 @@ class CsvIngestor(
                     config = config,
                     cmdCfg = config.command!!,
                     activeWatermark = activeWatermark,
-                    hasTransform = rowTransform != null,
+                    hasTransform = needsDocMap,
                     stats = stats,
                     stopRequested = stopRequested,
                     maxEvents = maxEvents,
@@ -738,6 +832,7 @@ class CsvIngestor(
 
         flushError.get()?.let { throw RuntimeException("Streaming flush failed", it) }
 
+        enricher.reportWarnings()
         val totalSec = (System.nanoTime() - startNs) / 1_000_000_000.0
         val streamSec = (totalSec - commitSec).coerceAtLeast(0.0)
         val savedWatermark = stats.maxWatermark ?: lastSavedWatermark
@@ -905,7 +1000,7 @@ class CsvIngestor(
     private fun extractReferencedKeys(config: FlowConfig): List<String> {
         val keys = linkedSetOf<String>()
         val varRegex = Regex("""\$\{([^}]+)}""")
-        val fnArgRegex = Regex("""(?:double|long|int|bool|lower|upper|trim|coalesce|concat|replace|hierarchy|split|isoDate)\(([^)]+)\)""", RegexOption.IGNORE_CASE)
+        val fnArgRegex = Regex("""(?:double|long|int|bool|lower|upper|trim|coalesce|concat|replace|hierarchy|split|isoDate|truncDate|dateTrunc)\(([^)]+)\)""", RegexOption.IGNORE_CASE)
 
         fun scan(expr: String) {
             for (m in varRegex.findAll(expr)) keys.add(m.groupValues[1].trim())

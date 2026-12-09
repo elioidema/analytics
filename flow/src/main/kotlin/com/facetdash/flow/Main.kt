@@ -91,8 +91,8 @@ fun main(args: Array<String>) {
             SyntheticDataGenerator.generate(outFile, rows, industry, language)
         }
         "validate" -> {
-            val project = positional.firstOrNull() ?: fail("Usage: flow validate <project-name>")
-            val report = ProjectValidator.validate(project, projectsDir.resolve(project))
+            val project = positional.firstOrNull() ?: fail("Usage: flow validate <project-name> [--file <name.yaml>]")
+            val report = ProjectValidator.validate(project, projectsDir.resolve(project), options["file"])
             if (!report.isValid) exitProcess(1)
         }
         "stats" -> {
@@ -116,7 +116,7 @@ fun main(args: Array<String>) {
         }
         "run" -> {
             val project = positional.firstOrNull()
-                ?: fail("Usage: flow run <project-name> [--stdin] [--stream] [--flush-ms N] [--flush-batch N] [--max-events N]")
+                ?: fail("Usage: flow run <project-name> [--file <name.yaml>] [--stdin] [--stream] [--flush-ms N] [--flush-batch N] [--max-events N]")
             val solr = SolrHttpClient(solrUrl)
             if (!solr.isAlive()) {
                 fail("Cannot reach Solr at $solrUrl. Start the engine first via engine/bin/start.cmd (or start.sh).")
@@ -126,7 +126,8 @@ fun main(args: Array<String>) {
                 streamOverride = options["stream"]?.equals("true", ignoreCase = true) == true,
                 flushIntervalMsOverride = options["flush-ms"]?.toLongOrNull(),
                 flushBatchSizeOverride = options["flush-batch"]?.toIntOrNull(),
-                maxEventsOverride = options["max-events"]?.toLongOrNull()
+                maxEventsOverride = options["max-events"]?.toLongOrNull(),
+                configFile = options["file"]
             )
             CsvIngestor(solr).run(project, projectsDir.resolve(project), runOptions)
         }
@@ -289,22 +290,24 @@ private fun printUsage() {
 
         Commands:
           init <project>                      Create a new swap-ready project (data/, flow/, dashboards/)
-          validate <project>                  Validate flow.yaml, source config, transform script, and dashboards
+          validate <project> [--file <yaml>]  Validate flow config(s), hierarchies, transforms, and dashboards
           stats <project>                     Show live Solr core stats (docs, size, segments, dashboards)
           reload <project>                    Safely unload and reload an on-disk project core in Solr
           optimize <project> [--segments N]   Merge Lucene segments for faster analytics (default: 4)
           bench <project> [--iterations N]    Run faceted analytics latency benchmark suite
 
-          generate <project> [options]        Generate synthetic demo data (+ flow.yaml & dashboard if new)
-            --rows <N>                        Number of rows to generate (default: 5000000)
-            --industry <name>                 Dataset domain: retail | helpdesk | website (default: retail)
+          generate <project> [options]        Generate synthetic demo data (+ flow config & dashboard if new)
+            --rows <N>                        Number of rows to generate (default: 5000000; finance actuals default: 36000)
+            --industry <name>                 Dataset domain: retail | helpdesk | website | finance (default: retail)
                                                 retail   - Orders, SKUs, categories, revenue & margins
                                                 helpdesk - Support tickets, searchable text, resolution & SLA hours
                                                 website  - Sessions, traffic sources, landing pages & conversions
+                                                finance  - Multi-fact actuals (day/team/GL) + monthly budget (month/dept/acct)
             --language <code>                 Dataset & dashboard language: en | nl (default: en)
             --output <path>                   Write CSV to a custom file path (skips project scaffolding)
 
           run <project> [options]             Ingest CSV, JSONL, JDBC, command plugin, or stdin into Solr
+            --file <name.yaml>                Run a specific fact flow file inside flow/ (e.g. actuals.yaml)
             --stdin                           Read JSONL records from standard input (overrides source path)
             --stream                          Near-real-time micro-batch mode (softCommit + Ctrl+C flush)
             --flush-ms <N>                    Streaming flush interval in ms (default: 2000)
@@ -320,7 +323,9 @@ private fun printUsage() {
           flow generate demo_retail --rows 100000
           flow generate my_helpdesk --rows 50000 --industry helpdesk --language nl
           flow generate my_site --rows 100000 --industry website --language en
-          flow run my_helpdesk
+          flow generate demo_finance --rows 36000 --industry finance --language en
+          flow run demo_finance
+          flow run demo_finance --file actuals.yaml
         """.trimIndent()
     )
 }

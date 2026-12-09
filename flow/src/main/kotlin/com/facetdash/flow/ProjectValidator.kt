@@ -21,7 +21,7 @@ object ProjectValidator {
     private val yamlMapper = ObjectMapper(YAMLFactory())
     private val jsonMapper = ObjectMapper()
 
-    fun validate(projectName: String, projectDir: Path): ValidationReport {
+    fun validate(projectName: String, projectDir: Path, explicitFile: String? = null): ValidationReport {
         val errors = mutableListOf<String>()
         val warnings = mutableListOf<String>()
         var csvCount = 0
@@ -38,27 +38,52 @@ object ProjectValidator {
             }
         }
 
-        // 2. Validate flow/flow.yaml & CSV headers & expressions
+        // 2. Validate flow/*.yaml (single flow.yaml or multiple fact flow files + optional hierarchies.yaml)
         val flowDir = projectDir.resolve("flow")
-        val flowYaml = flowDir.resolve("flow.yaml")
-        if (!Files.exists(flowYaml)) {
-            warnings.add("No flow/flow.yaml found (ingestion not configured yet).")
+        val flowFiles = if (Files.isDirectory(flowDir)) {
+            try {
+                FlowConfigLoader.resolveFlowFiles(flowDir, explicitFile)
+            } catch (e: Exception) {
+                if (!explicitFile.isNullOrBlank()) {
+                    errors.add(e.message ?: "Missing flow config: $explicitFile")
+                } else {
+                    warnings.add("No flow YAML files found in flow/ (ingestion not configured yet).")
+                }
+                emptyList()
+            }
         } else {
+            emptyList()
+        }
+
+        for (flowYaml in flowFiles) {
+            val fileLabel = flowYaml.fileName.toString()
             try {
                 val cfg = FlowConfigLoader.load(flowYaml)
-                if (cfg.mode.lowercase() !in setOf("replace", "swap", "upsert")) {
-                    errors.add("Invalid flow mode '${cfg.mode}'. Expected: replace, swap, or upsert.")
+                val factName = FlowConfigLoader.effectiveFactName(flowYaml, cfg)
+                if (cfg.mode.lowercase() !in setOf("replace", "replace_fact", "swap", "upsert")) {
+                    errors.add("$fileLabel: invalid flow mode '${cfg.mode}'. Expected: replace, replace_fact, swap, or upsert.")
+                }
+                if (cfg.mode.equals("replace_fact", ignoreCase = true) && factName == null) {
+                    errors.add("$fileLabel: 'mode: replace_fact' requires 'fact: <name>' (or a named fact file).")
                 }
                 if (cfg.mapping.isEmpty()) {
-                    errors.add("flow.yaml 'mapping' must define at least one field (including 'id').")
+                    errors.add("$fileLabel: 'mapping' must define at least one field (including 'id').")
                 } else if (!cfg.mapping.containsKey("id")) {
-                    errors.add("flow.yaml 'mapping' is missing required unique key field 'id'.")
+                    errors.add("$fileLabel: 'mapping' is missing required unique key field 'id'.")
                 }
                 if (cfg.activeSourceCount() != 1) {
-                    errors.add("flow.yaml must specify exactly one source block: 'csv:', 'jsonl:', 'jdbc:', or 'command:'.")
+                    errors.add("$fileLabel: must specify exactly one source block: 'csv:', 'jsonl:', 'jdbc:', or 'command:'.")
                 }
-                if (cfg.stream?.enabled == true && cfg.mode.equals("swap", ignoreCase = true)) {
-                    errors.add("flow.yaml cannot combine 'stream.enabled: true' with 'mode: swap'. Use 'mode: upsert' for streaming.")
+                if (cfg.stream?.enabled == true && cfg.mode.lowercase() in setOf("swap", "replace_fact")) {
+                    errors.add("$fileLabel: cannot combine 'stream.enabled: true' with 'mode: ${cfg.mode}'. Use 'mode: upsert' for streaming.")
+                }
+
+                // Validate merged hierarchies (project-level flow/hierarchies.yaml + per-file overrides)
+                try {
+                    val mergedH = FlowConfigLoader.loadMergedHierarchies(flowDir, cfg)
+                    HierarchyEnricher.build(flowDir, mergedH)
+                } catch (e: Exception) {
+                    errors.add("$fileLabel hierarchies validation failed: ${e.message}")
                 }
 
                 // Validate JSONL source if configured
@@ -67,17 +92,17 @@ object ProjectValidator {
                         val files = try {
                             CsvFileResolver.resolve(flowDir, jsonlCfg.file)
                         } catch (e: Exception) {
-                            warnings.add("JSONL check skipped: ${e.message}")
+                            warnings.add("$fileLabel JSONL check skipped: ${e.message}")
                             emptyList()
                         }
-                        csvCount = files.size
+                        csvCount += files.size
                     }
                 }
 
                 // Validate external command plugin source if configured (does not execute it)
                 cfg.command?.let { cmdCfg ->
                     if (cmdCfg.exec.isEmpty() || cmdCfg.exec.first().isBlank()) {
-                        errors.add("flow.yaml command.exec must be a non-empty list of [executable, ...args].")
+                        errors.add("$fileLabel: command.exec must be a non-empty list of [executable, ...args].")
                     }
                 }
 
@@ -86,10 +111,10 @@ object ProjectValidator {
                     val files = try {
                         CsvFileResolver.resolve(flowDir, csvCfg.file)
                     } catch (e: Exception) {
-                        warnings.add("CSV check skipped: ${e.message}")
+                        warnings.add("$fileLabel CSV check skipped: ${e.message}")
                         emptyList()
                     }
-                    csvCount = files.size
+                    csvCount += files.size
 
                     if (files.isNotEmpty()) {
                         val firstCsv = files.first()
@@ -97,7 +122,7 @@ object ProjectValidator {
                         Files.newBufferedReader(firstCsv, Charset.forName(csvCfg.charset)).use { r ->
                             val it = CsvReader.builder().fieldSeparator(delim).ofCsvRecord(r).iterator()
                             if (!it.hasNext()) {
-                                errors.add("CSV file is empty: $firstCsv")
+                                errors.add("$fileLabel: CSV file is empty: $firstCsv")
                             } else {
                                 val headerRec = it.next()
                                 val headerIdx = HashMap<String, Int>()
@@ -109,14 +134,14 @@ object ProjectValidator {
                                     try {
                                         ExpressionCompiler.compile(expr, headerIdx)
                                     } catch (e: Exception) {
-                                        errors.add("flow.yaml mapping '$field: $expr' failed: ${e.message}")
+                                        errors.add("$fileLabel mapping '$field: $expr' failed: ${e.message}")
                                     }
                                 }
                                 cfg.filter?.let { fExpr ->
                                     try {
                                         ExpressionCompiler.compileFilter(fExpr, headerIdx)
                                     } catch (e: Exception) {
-                                        errors.add("flow.yaml filter '$fExpr' failed: ${e.message}")
+                                        errors.add("$fileLabel filter '$fExpr' failed: ${e.message}")
                                     }
                                 }
                             }
@@ -128,15 +153,15 @@ object ProjectValidator {
                 cfg.jdbc?.let { jdbcCfg ->
                     val resolvedUrl = EnvInterpolator.resolve(jdbcCfg.url)?.trim()
                     if (resolvedUrl.isNullOrEmpty()) {
-                        errors.add("flow.yaml jdbc.url is empty or unresolved.")
+                        errors.add("$fileLabel: jdbc.url is empty or unresolved.")
                     }
                     if (jdbcCfg.query.isBlank()) {
-                        errors.add("flow.yaml jdbc.query must not be blank.")
+                        errors.add("$fileLabel: jdbc.query must not be blank.")
                     }
                     jdbcCfg.driverJar?.let { jarRel ->
                         val jarPath = flowDir.resolve(jarRel).normalize()
                         if (!Files.exists(jarPath)) {
-                            errors.add("flow.yaml jdbc.driver_jar not found: $jarPath")
+                            errors.add("$fileLabel: jdbc.driver_jar not found: $jarPath")
                         }
                     }
                 }
@@ -146,11 +171,11 @@ object ProjectValidator {
                     try {
                         TransformCompiler.compile(flowDir.resolve(scriptRel).normalize())
                     } catch (e: Exception) {
-                        errors.add("transform_script '$scriptRel' failed: ${e.message}")
+                        errors.add("$fileLabel transform_script '$scriptRel' failed: ${e.message}")
                     }
                 }
             } catch (e: Exception) {
-                errors.add("Failed to parse flow/flow.yaml: ${e.message}")
+                errors.add("Failed to parse flow/$fileLabel: ${e.message}")
             }
         }
 
