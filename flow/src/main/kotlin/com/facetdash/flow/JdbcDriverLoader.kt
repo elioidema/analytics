@@ -16,7 +16,7 @@ import java.util.ServiceLoader
  * Automatically discovers vendor JDBC JARs dropped into:
  *   1. jdbc.driver_jar (explicit path relative to project's flow/ folder)
  *   2. <project>/flow/drivers/ (project-scoped drivers)
- *   3. <engine>/app/drivers/ (shared engine drivers, resolved via ANALYTICS_DRIVERS_DIR or JAR location)
+ *   3. <engine>/app/drivers/ (shared engine drivers, resolved via FACETDASH_DRIVERS_DIR or JAR location)
  *   4. Standard JVM classpath (e.g. test drivers like H2)
  *
  * Connects directly through Driver.connect(...) to bypass DriverManager's bootstrap classloader restriction.
@@ -46,7 +46,7 @@ object JdbcDriverLoader {
         System.getenv("FACETDASH_DRIVERS_DIR")?.takeIf { it.isNotBlank() }?.let {
             searchDirs.add(Paths.get(it))
         }
-        // Also check sibling drivers/ next to analytics-flow.jar
+        // Also check sibling drivers/ next to facetdash-flow.jar
         runCatching {
             val jarLoc = Paths.get(JdbcDriverLoader::class.java.protectionDomain.codeSource.location.toURI())
             val parent = if (Files.isRegularFile(jarLoc)) jarLoc.parent else jarLoc
