@@ -4,7 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FacetDash — Faceted Search and Dashboards for Local Data</title>
-  <meta name="description" content="Index CSV, JSONL, or SQL data into Apache Solr and explore it through YAML-defined faceted dashboards. Runs in a single Java 21 process." />
+  <meta name="description" content="Index CSV, JSONL, SQL, or Web API streams into Apache Solr and explore them through YAML-defined faceted dashboards. Runs in a single Java 21 process." />
+  <link rel="canonical" href="https://facetda.sh/" />
+  <meta property="og:title" content="FacetDash — Faceted Search and Dashboards for Local Data" />
+  <meta property="og:description" content="Portable faceted search and real-time analytics workbench powered by Apache Solr and a zero-build YAML dashboard UI. JDK 21 only." />
+  <meta property="og:url" content="https://facetda.sh/" />
+  <meta property="og:image" content="https://facetda.sh/assets/sales-explorer.png" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -22,6 +27,7 @@
           <a class="hide-sm" href="#layout">Layout</a>
           <a class="hide-sm" href="#quickstart">Quick start</a>
           <a class="hide-sm" href="#benchmarks">Benchmarks</a>
+          <a href="https://github.com/elioidema/facetdash/releases" target="_blank" rel="noopener">Download</a>
           <a href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">GitHub ↗</a>
         </nav>
       </div>
@@ -31,11 +37,12 @@
       <div class="container">
         <h1>Faceted search and dashboards for local data.</h1>
         <p class="hero-sub">
-          FacetDash indexes CSV, JSONL, or SQL tables into Apache Solr and serves a browser UI for
-          filtering, grouping, and charting. It runs in a single Java 21 process, configured with plain YAML files.
+          FacetDash indexes CSV, JSONL, SQL tables, or live API streams into Apache Solr and serves a browser UI for
+          filtering, grouping, and charting. Download and run in a single Java 21 process — configured with plain YAML files.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="#quickstart">Quick start</a>
+          <a class="btn btn-primary" href="https://github.com/elioidema/facetdash/releases/latest" target="_blank" rel="noopener">Download v0.1.0-alpha.2</a>
+          <a class="btn btn-secondary" href="#quickstart">Quick start</a>
           <a class="btn btn-secondary" href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">Source on GitHub</a>
         </div>
 
@@ -45,33 +52,41 @@
             <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="editor">YAML editor</button>
             <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="rollups">SKU rollups &amp; matrix</button>
             <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="stacked">Filtered charts</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="helpdesk">Search &amp; i18n (NL)</button>
           </div>
 
           <div class="showcase-panel active" data-showcase-panel="explorer">
             <figure class="shot">
-              <img src="assets/sales-explorer.png" alt="FacetDash Explorer showing multi-select facets, KPIs, charts, and a region by channel cross-tab" />
-              <figcaption>Multi-select facets, hierarchy drill-down, KPI share of total, charts, and a clickable cross-tab table on 5M retail rows.</figcaption>
+              <img src="assets/sales-explorer.png" alt="FacetDash Explorer showing multi-select facets, presets, KPIs, charts, and a region by channel cross-tab" />
+              <figcaption>Multi-select facets, presets, KPI share-of-total badges, charts, and a clickable cross-tab heatmap on 5M retail rows.</figcaption>
             </figure>
           </div>
 
           <div class="showcase-panel" data-showcase-panel="editor">
             <figure class="shot">
-              <img src="assets/yaml-editor.png" alt="In-browser YAML editor drawer with clickable indexed fields" />
-              <figcaption>Edit any widget, the full dashboard YAML, or <code>flow.yaml</code> in the browser, insert indexed fields, and save back to disk.</figcaption>
+              <img src="assets/yaml-editor.png" alt="In-browser YAML editor drawer with contextual field autocomplete dropdown and inline section add button" />
+              <figcaption>Edit any widget, the full dashboard YAML, or <code>flow.yaml</code> in the browser with live option &amp; indexed-field autocomplete, inline <code>+</code> section buttons, and direct save to disk.</figcaption>
             </figure>
           </div>
 
           <div class="showcase-panel" data-showcase-panel="rollups">
             <figure class="shot">
-              <img src="assets/brand-deep-dive.png" alt="SKU rollup view with donut chart, bar chart, stacked monthly revenue, and brand by region matrix" />
+              <img src="assets/brand-deep-dive.png" alt="SKU rollup view with donut chart, horizontal bar chart, stacked monthly revenue, and brand by region matrix" />
               <figcaption>Collapse order rows into distinct SKUs at query time, switch matrix metrics, and click cells to filter both axes.</figcaption>
             </figure>
           </div>
 
           <div class="showcase-panel" data-showcase-panel="stacked">
             <figure class="shot">
-              <img src="assets/stacked-chart.png" alt="Filtered multi-brand view with stacked monthly revenue chart" />
-              <figcaption>Combine multi-select OR filters with nested Solr JSON facets to render stacked bar or area time-series charts.</figcaption>
+              <img src="assets/stacked-chart.png" alt="Filtered multi-brand view with stacked monthly revenue chart, cross-tab matrix, and rolled-up records" />
+              <figcaption>Combine multi-select OR filters with nested Solr JSON facets to render stacked bar or area time-series charts and export filtered CSVs.</figcaption>
+            </figure>
+          </div>
+
+          <div class="showcase-panel" data-showcase-panel="helpdesk">
+            <figure class="shot">
+              <img src="assets/helpdesk-nl.png" alt="Dutch localized helpdesk dashboard showing partial-word search for postgr highlighting PostgreSQL tickets" />
+              <figcaption>English &amp; Dutch UI localization, configurable EUR/USD currency, and partial-word full-text search (<code>postgr</code> highlighting <code>PostgreSQL</code> across text fields).</figcaption>
             </figure>
           </div>
         </div>
@@ -94,8 +109,8 @@
         </div>
 
         <div>
-          <h3>CSV, JSONL, and SQL (JDBC)</h3>
-          <p>Load local CSV or JSONL files, or query Postgres, MySQL, Oracle, SQL Server, or BigQuery by placing a JDBC driver JAR in <code>drivers/</code>. Supports incremental watermark updates.</p>
+          <h3>CSV, JSONL, SQL, and API streams</h3>
+          <p>Load CSV or JSONL files, query Postgres/MySQL/Oracle/SQL Server via JDBC drivers in <code>drivers/</code>, or pipe any REST API / live SSE feed via JSONL-over-stdio (<code>--stdin</code>, <code>--stream</code>, <code>command:</code>).</p>
         </div>
 
         <div>
@@ -104,13 +119,13 @@
         </div>
 
         <div>
-          <h3>YAML dashboards</h3>
-          <p>Dashboards are plain YAML files in <code>projects/&lt;name&gt;/dashboards/</code>. Open the YAML drawer on any KPI, facet, chart, or matrix to edit live and write changes back to disk.</p>
+          <h3>Live YAML editor with autocomplete</h3>
+          <p>Open the YAML drawer on any KPI, facet, chart, or matrix. Contextual autocomplete suggests valid options and live Solr fields, inline <code>+</code> icons add new items at section ends, and edits apply on close.</p>
         </div>
 
         <div>
-          <h3>Search and aggregation together</h3>
-          <p>Use full-text search, typeahead, synonyms, and match highlighting alongside <code>SUM</code>, <code>AVG</code>, <code>P95</code>, distinct counts (<code>HLL</code>), ratios, and CSV export.</p>
+          <h3>Partial-word search, analytics &amp; i18n</h3>
+          <p>Text-only partial-word search, typeahead, synonyms, and highlighting alongside <code>SUM</code>, <code>AVG</code>, <code>P95</code>, <code>distinct()</code>, ratios, CSV export, EUR/USD currency, and English &amp; Dutch UI.</p>
         </div>
       </div>
     </div>
@@ -129,25 +144,50 @@
   <section class="section" id="quickstart">
     <div class="container">
       <h2>Quick start</h2>
-      <p class="section-intro">Requires JDK 21 (plus Gradle if building from source; the release zip is ~72 MB).</p>
+      <p class="section-intro">Download the release zip (~72 MB) and run with <strong>JDK 21 only</strong> — no build tools required. Building from source with Gradle is optional.</p>
 
       <div class="code-grid">
         <div class="code-box">
           <div class="code-bar">
-            <span>Run the demo (Windows / Linux / macOS)</span>
+            <div class="code-tabs">
+              <button class="code-tab active" data-code-tab="download">Download release (Recommended)</button>
+              <button class="code-tab" data-code-tab="source">Build from source (Optional)</button>
+            </div>
             <button class="copy-btn" data-copy-btn>Copy</button>
           </div>
-          <pre class="code-pre"># 1. Build the bundle
-gradle distBundle
+
+          <div class="code-pane active" data-code-pane="download">
+            <pre class="code-pre"># 1. Download facetdash-0.1.0-alpha.2.zip from GitHub Releases and unzip
+unzip facetdash-0.1.0-alpha.2.zip &amp;&amp; cd facetdash
 
 # 2. Start Jetty (Solr + UI on :8080)
-./build/dist/facetdash/engine/bin/start.sh   # or start.cmd
+./engine/bin/start.sh                          # Windows: .\engine\bin\start.cmd
 
-# 3. Generate 100k demo rows (or 5,000,000) and ingest
-./build/dist/facetdash/engine/bin/flow.sh generate demo_retail --rows 100000
-./build/dist/facetdash/engine/bin/flow.sh run demo_retail
+# 3. Generate a demo dataset and ingest (retail, helpdesk, or website)
+./engine/bin/flow.sh generate demo_retail --rows 100000
+./engine/bin/flow.sh run demo_retail
+
+# Optional: also try Dutch support tickets
+./engine/bin/flow.sh generate demo_helpdesk --industry helpdesk --language nl --rows 50000
+./engine/bin/flow.sh run demo_helpdesk
 
 # 4. Open http://localhost:8080/</pre>
+          </div>
+
+          <div class="code-pane" data-code-pane="source">
+            <pre class="code-pre"># Requires JDK 21 + Gradle 8.x
+gradle distBundle
+cd build/dist/facetdash
+
+# Start Jetty (Solr + UI on :8080)
+./engine/bin/start.sh                          # Windows: .\engine\bin\start.cmd
+
+# Generate 100k demo rows (or --rows 5000000 for the 5M benchmark) and ingest
+./engine/bin/flow.sh generate demo_retail --rows 100000
+./engine/bin/flow.sh run demo_retail
+
+# Open http://localhost:8080/</pre>
+          </div>
         </div>
 
         <div class="code-box">
@@ -156,6 +196,7 @@ gradle distBundle
               <button class="code-tab active" data-code-tab="csv">CSV</button>
               <button class="code-tab" data-code-tab="jsonl">JSONL</button>
               <button class="code-tab" data-code-tab="jdbc">SQL / JDBC</button>
+              <button class="code-tab" data-code-tab="stream">API / Stream</button>
             </div>
             <button class="copy-btn" data-copy-btn>Copy</button>
           </div>
@@ -182,6 +223,7 @@ jsonl:
 mapping:
   id: "${id}"
   dim_brand: "${item.brand}"
+  dim_tag: "${item.tags.0}"
   hier_category: "hierarchy(item.cat, item.sub)"
   txt_title: "${item.title}"
   num_revenue: "double(price) * long(qty)"</pre>
@@ -202,6 +244,18 @@ mapping:
   id: "${order_id}"
   dim_brand: "${brand}"
   num_revenue: "double(unit_price) * long(qty)"</pre>
+          </div>
+
+          <div class="code-pane" data-code-pane="stream">
+            <pre class="code-pre"># Pipe any REST API or live SSE stream into flow via JSONL-over-stdio
+curl -sfH "Authorization: Bearer $API_TOKEN" "https://api.example.com/v1/orders" \
+  | jq -c '.items[]' \
+  | ./engine/bin/flow.sh run my_project --stdin
+
+# Or stream near-real-time events with 2-second softCommit
+curl -sN "https://stream.wikimedia.org/v2/stream/recentchange" \
+  | sed -n 's/^data: //p' \
+  | ./engine/bin/flow.sh run wiki_live --stdin --stream --flush-ms 2000</pre>
           </div>
         </div>
       </div>
@@ -251,8 +305,9 @@ mapping:
   <footer class="footer">
     <div class="container">
       <div class="footer-inner">
-        <span>FacetDash</span>
+        <span>FacetDash · facetda.sh</span>
         <div class="footer-links">
+          <a href="https://github.com/elioidema/facetdash/releases" target="_blank" rel="noopener">Releases</a>
           <a href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/elioidema/facetdash#readme" target="_blank" rel="noopener">README</a>
           <a href="#quickstart">Quick start</a>
