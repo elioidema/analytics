@@ -332,9 +332,13 @@ class CsvIngestor(
                     }
                     gen.writeEndObject()
                 } else {
+                    val values = arrayOfNulls<Any>(fieldNames.size)
+                    for (f in fieldNames.indices) {
+                        values[f] = evaluators[f](rowBuffer)
+                    }
                     gen.writeStartObject()
                     for (f in fieldNames.indices) {
-                        val value = evaluators[f](rowBuffer) ?: continue
+                        val value = values[f] ?: continue
                         writeJsonValue(gen, fieldNames[f], value)
                     }
                     gen.writeEndObject()
@@ -664,9 +668,13 @@ class CsvIngestor(
                         }
                         gen.writeEndObject()
                     } else {
+                        val values = arrayOfNulls<Any>(fieldNames.size)
+                        for (f in fieldNames.indices) {
+                            values[f] = evaluators[f](rowBuffer)
+                        }
                         gen.writeStartObject()
                         for (f in fieldNames.indices) {
-                            val value = evaluators[f](rowBuffer) ?: continue
+                            val value = values[f] ?: continue
                             writeJsonValue(gen, fieldNames[f], value)
                         }
                         gen.writeEndObject()
