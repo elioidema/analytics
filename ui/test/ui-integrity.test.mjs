@@ -13,6 +13,7 @@ const uiFiles = [
   "ui/js/metrics.js",
   "ui/js/solr-compiler.js",
   "ui/js/state.js",
+  "ui/js/yaml-assist.js",
   "ui/js/i18n/en.js",
   "ui/js/i18n/nl.js",
   "ui/js/i18n/index.js",

@@ -1396,7 +1396,6 @@ function App() {
         schemaFields=${schemaFields}
         t=${t}
         onClose=${() => setEditorTarget(null)}
-        onSwitchTarget=${(next) => setEditorTarget(next)}
         onApplyDashboard=${handleApplyDashboard}
         onMarkSaved=${handleMarkSaved}
         onResetDashboard=${handleResetDashboard}

@@ -62,3 +62,21 @@ export function SortDescIcon({ size = 11 } = {}) {
     </svg>
   `;
 }
+
+export function PlusIcon({ size = 12 } = {}) {
+  return html`
+    <svg
+      width=${size}
+      height=${size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2.1"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <path d="M8 3.2v9.6" />
+      <path d="M3.2 8h9.6" />
+    </svg>
+  `;
+}
