@@ -87,6 +87,15 @@ class SolrHttpClient(
         writeRelativeCoreProperties(coreInstanceDir, coreName, configSet)
     }
 
+    /**
+     * Registers an existing on-disk Solr core directory (preserving its existing index/ folder)
+     * with the running Solr server and writes clean relative core.properties.
+     */
+    fun loadExistingCore(coreName: String, coreInstanceDir: Path, configSet: String = "facetdash_default") {
+        require(Files.isDirectory(coreInstanceDir)) { "Core directory does not exist: $coreInstanceDir" }
+        createCore(coreName, coreInstanceDir, configSet)
+    }
+
     fun swapCores(liveCore: String, stagingCore: String) {
         val url = "$solrUrl/admin/cores?action=SWAP&core=${encode(liveCore)}&other=${encode(stagingCore)}&wt=json"
         val resp = sendGet(url)
@@ -123,9 +132,10 @@ class SolrHttpClient(
         }
     }
 
-    fun postJsonBatch(coreName: String, jsonPayload: ByteArray) {
+    fun postJsonBatch(coreName: String, jsonPayload: ByteArray, softCommit: Boolean = false) {
+        val qs = if (softCommit) "?softCommit=true" else ""
         val req = HttpRequest.newBuilder()
-            .uri(URI.create("$solrUrl/${encode(coreName)}/update/json/docs"))
+            .uri(URI.create("$solrUrl/${encode(coreName)}/update/json/docs$qs"))
             .header("Content-Type", "application/json")
             .timeout(Duration.ofMinutes(5))
             .POST(HttpRequest.BodyPublishers.ofByteArray(jsonPayload))

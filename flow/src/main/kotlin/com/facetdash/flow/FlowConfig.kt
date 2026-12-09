@@ -22,12 +22,14 @@ data class FlowConfig(
     val csv: CsvConfig? = null,
     val jsonl: JsonlConfig? = null,
     val jdbc: JdbcConfig? = null,
+    val command: CommandConfig? = null,
+    val stream: StreamConfig? = null,
     val mapping: Map<String, String>
 ) {
     val transformScript: String?
-        get() = csv?.transformScript ?: jsonl?.transformScript ?: jdbc?.transformScript
+        get() = csv?.transformScript ?: jsonl?.transformScript ?: jdbc?.transformScript ?: command?.transformScript
 
-    fun activeSourceCount(): Int = listOfNotNull(csv, jsonl, jdbc).size
+    fun activeSourceCount(): Int = listOfNotNull(csv, jsonl, jdbc, command).size
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -67,6 +69,31 @@ data class JdbcConfig(
     @JsonProperty("watermark_initial") val watermarkInitial: String = "0",
     // Optional Java transform class relative to flow/
     @JsonProperty("transform_script") val transformScript: String? = null
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class CommandConfig(
+    /** Executable and arguments (e.g. ["python", "sources/fetch_api.py"]), run with cwd = projects/<name>/flow/ */
+    val exec: List<String> = emptyList(),
+    /** Optional extra environment variables passed to the command (supports ${env:VAR} interpolation) */
+    val env: Map<String, String> = emptyMap(),
+    val charset: String = "UTF-8",
+    /** Optional incremental watermark JSON dot-path (passed via FACETDASH_WATERMARK env var and ${watermark} arg placeholder) */
+    @JsonProperty("watermark_column") val watermarkColumn: String? = null,
+    @JsonProperty("watermark_initial") val watermarkInitial: String = "0",
+    /** Optional Java transform class relative to flow/ */
+    @JsonProperty("transform_script") val transformScript: String? = null
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class StreamConfig(
+    val enabled: Boolean = false,
+    /** Flush & soft-commit buffered events to Solr at least every N milliseconds */
+    @JsonProperty("flush_interval_ms") val flushIntervalMs: Long = 2000L,
+    /** Flush early whenever N events accumulate in the streaming buffer */
+    @JsonProperty("flush_batch_size") val flushBatchSize: Int = 200,
+    /** Optional stop limit (0 = stream continuously until EOF or Ctrl+C) */
+    @JsonProperty("max_events") val maxEvents: Long = 0L
 )
 
 object EnvInterpolator {

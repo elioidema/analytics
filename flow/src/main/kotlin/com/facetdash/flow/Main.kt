@@ -16,6 +16,7 @@ fun main(args: Array<String>) {
     val positional = mutableListOf<String>()
     val options = mutableMapOf<String, String>()
 
+    val booleanFlags = setOf("stdin", "stream")
     var i = 1
     while (i < args.size) {
         val a = args[i]
@@ -23,10 +24,13 @@ fun main(args: Array<String>) {
             val eqIdx = a.indexOf('=')
             if (eqIdx > 0) {
                 options[a.substring(2, eqIdx)] = a.substring(eqIdx + 1)
-            } else if (i + 1 < args.size) {
-                options[a.substring(2)] = args[++i]
             } else {
-                options[a.substring(2)] = "true"
+                val key = a.substring(2)
+                if (key in booleanFlags || i + 1 >= args.size || args[i + 1].startsWith("--")) {
+                    options[key] = "true"
+                } else {
+                    options[key] = args[++i]
+                }
             }
         } else {
             positional.add(a)
@@ -81,12 +85,28 @@ fun main(args: Array<String>) {
             println(String.format(java.util.Locale.US, "== Done in %.2fs: %d segments (%.1f MB) ==", sec, after.segmentCount, after.sizeInBytes / 1_048_576.0))
         }
         "run" -> {
-            val project = positional.firstOrNull() ?: fail("Usage: flow run <project-name>")
+            val project = positional.firstOrNull()
+                ?: fail("Usage: flow run <project-name> [--stdin] [--stream] [--flush-ms N] [--flush-batch N] [--max-events N]")
             val solr = SolrHttpClient(solrUrl)
             if (!solr.isAlive()) {
                 fail("Cannot reach Solr at $solrUrl. Start the engine first via engine/bin/start.cmd (or start.sh).")
             }
-            CsvIngestor(solr).run(project, projectsDir.resolve(project))
+            val runOptions = CsvIngestor.RunOptions(
+                useStdin = options["stdin"]?.equals("true", ignoreCase = true) == true,
+                streamOverride = options["stream"]?.equals("true", ignoreCase = true) == true,
+                flushIntervalMsOverride = options["flush-ms"]?.toLongOrNull(),
+                flushBatchSizeOverride = options["flush-batch"]?.toIntOrNull(),
+                maxEventsOverride = options["max-events"]?.toLongOrNull()
+            )
+            CsvIngestor(solr).run(project, projectsDir.resolve(project), runOptions)
+        }
+        "reload" -> {
+            val project = positional.firstOrNull() ?: fail("Usage: flow reload <project-name>")
+            val solr = SolrHttpClient(solrUrl)
+            if (!solr.isAlive()) {
+                fail("Cannot reach Solr at $solrUrl. Start the engine first via engine/bin/start.cmd (or start.sh).")
+            }
+            reloadProjectCore(project, projectsDir.resolve(project), solr)
         }
         "bench" -> {
             val project = positional.firstOrNull() ?: fail("Usage: flow bench <project-name> [--iterations 25]")
@@ -117,6 +137,20 @@ private fun initProject(projectDir: Path, name: String) {
     val coreProps = slotADir.resolve("core.properties")
     if (!Files.exists(coreProps)) {
         Files.writeString(coreProps, "name=$name\nconfigSet=facetdash_default\ndataDir=index\n", StandardCharsets.UTF_8)
+    }
+
+    val gitIgnore = projectDir.resolve(".gitignore")
+    if (!Files.exists(gitIgnore)) {
+        Files.writeString(
+            gitIgnore,
+            """
+            # Keep dashboards/ and flow/ in Git; exclude transient locks, logs, and local binary indexes
+            **/write.lock
+            **/tlog/
+            data/
+            """.trimIndent() + "\n",
+            StandardCharsets.UTF_8
+        )
     }
 
     val flowYaml = flowDir.resolve("flow.yaml")
@@ -172,17 +206,66 @@ private fun initProject(projectDir: Path, name: String) {
     println("Initialized portable project '$name' (swap-ready slot_a layout) at: $projectDir")
 }
 
+internal fun detectActiveCoreDir(dataDir: Path): Path? {
+    val candidates = listOf(dataDir.resolve("slot_a"), dataDir.resolve("slot_b"), dataDir)
+    // Prefer a slot/dir with an explicit core.properties; fall back to one with an index/ directory
+    val withProps = candidates.filter { Files.exists(it.resolve("core.properties")) }
+    if (withProps.size == 1) return withProps.first()
+    if (withProps.size > 1) {
+        return withProps.maxByOrNull { Files.getLastModifiedTime(it.resolve("core.properties")).toMillis() }
+    }
+    val withIndex = candidates.filter { Files.isDirectory(it.resolve("index")) }
+    if (withIndex.isNotEmpty()) {
+        return withIndex.maxByOrNull { Files.getLastModifiedTime(it.resolve("index")).toMillis() }
+    }
+    return null
+}
+
+internal fun reloadProjectCore(projectName: String, projectDir: Path, solr: SolrHttpClient): CoreInfo {
+    val dataDir = projectDir.resolve("data")
+    if (!Files.isDirectory(dataDir)) {
+        fail("Project data directory not found: $dataDir")
+    }
+    val coreDir = detectActiveCoreDir(dataDir)
+        ?: fail("No Solr index or core.properties found under $dataDir. Run 'flow run $projectName' first.")
+
+    println("== Reloading project '$projectName' from $coreDir ==")
+    if (solr.coreExists(projectName)) {
+        print("   Unloading existing core (keeping data)... ")
+        solr.unloadCore(projectName, deleteData = false)
+        println("done.")
+    }
+    print("   Registering core in Solr... ")
+    solr.loadExistingCore(projectName, coreDir)
+    val info = solr.getCoreInfo(projectName)
+        ?: fail("Core '$projectName' did not appear after reload.")
+    println(
+        String.format(
+            java.util.Locale.US,
+            "done (%,d docs, %.1f MB).",
+            info.numDocs, info.sizeInBytes / 1_048_576.0
+        )
+    )
+    return info
+}
+
 private fun printUsage() {
     println(
         """
         FacetDash Flow CLI (Pure JVM + Apache Solr)
         Commands:
           init <project>                      Create a new swap-ready project (data/, flow/, dashboards/)
-          validate <project>                  Validate flow.yaml, CSV headers, transform script, and dashboards
+          validate <project>                  Validate flow.yaml, source config, transform script, and dashboards
           stats <project>                     Show live Solr core stats (docs, size, segments, dashboards)
+          reload <project>                    Safely unload and reload an on-disk project core in Solr
           optimize <project> [--segments N]   Merge Lucene segments for faster analytics (default: 4)
           generate <project> [--rows N]       Generate synthetic retail CSV (default 5,000,000 rows)
-          run <project>                       Stream-ingest CSV(s) via flow/flow.yaml into Solr
+          run <project> [options]             Ingest CSV, JSONL, JDBC, command plugin, or stdin into Solr
+            --stdin                           Read JSONL records from standard input (overrides source path)
+            --stream                          Near-real-time micro-batch mode (softCommit + Ctrl+C flush)
+            --flush-ms <N>                    Streaming flush interval in ms (default: 2000)
+            --flush-batch <N>                 Streaming micro-batch size (default: 200)
+            --max-events <N>                  Stop streaming after N indexed events (default: unlimited)
           bench <project> [--iterations N]    Run faceted analytics benchmark suite
 
         Global options:

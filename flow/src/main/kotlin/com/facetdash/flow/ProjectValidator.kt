@@ -55,18 +55,30 @@ object ProjectValidator {
                     errors.add("flow.yaml 'mapping' is missing required unique key field 'id'.")
                 }
                 if (cfg.activeSourceCount() != 1) {
-                    errors.add("flow.yaml must specify exactly one source block: 'csv:', 'jsonl:', or 'jdbc:'.")
+                    errors.add("flow.yaml must specify exactly one source block: 'csv:', 'jsonl:', 'jdbc:', or 'command:'.")
+                }
+                if (cfg.stream?.enabled == true && cfg.mode.equals("swap", ignoreCase = true)) {
+                    errors.add("flow.yaml cannot combine 'stream.enabled: true' with 'mode: swap'. Use 'mode: upsert' for streaming.")
                 }
 
                 // Validate JSONL source if configured
                 cfg.jsonl?.let { jsonlCfg ->
-                    val files = try {
-                        CsvFileResolver.resolve(flowDir, jsonlCfg.file)
-                    } catch (e: Exception) {
-                        warnings.add("JSONL check skipped: ${e.message}")
-                        emptyList()
+                    if (jsonlCfg.file.trim() != "-") {
+                        val files = try {
+                            CsvFileResolver.resolve(flowDir, jsonlCfg.file)
+                        } catch (e: Exception) {
+                            warnings.add("JSONL check skipped: ${e.message}")
+                            emptyList()
+                        }
+                        csvCount = files.size
                     }
-                    csvCount = files.size
+                }
+
+                // Validate external command plugin source if configured (does not execute it)
+                cfg.command?.let { cmdCfg ->
+                    if (cmdCfg.exec.isEmpty() || cmdCfg.exec.first().isBlank()) {
+                        errors.add("flow.yaml command.exec must be a non-empty list of [executable, ...args].")
+                    }
                 }
 
                 // Validate CSV source if configured
