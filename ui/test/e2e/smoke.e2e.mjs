@@ -1,0 +1,247 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+let playwright;
+try {
+  playwright = require("playwright");
+} catch {
+  playwright = require("playwright-core");
+}
+const { chromium } = playwright;
+
+const BASE_URL = (process.env.FACETDASH_URL || "http://localhost:8080").replace(/\/+$/, "");
+const PW_CHANNEL = process.env.PW_CHANNEL || undefined;
+
+let browser;
+let context;
+let page;
+let pageErrors = [];
+let httpFailures = [];
+
+test.before(async () => {
+  browser = await chromium.launch({
+    headless: true,
+    ...(PW_CHANNEL ? { channel: PW_CHANNEL } : {}),
+  });
+  context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  page = await context.newPage();
+
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") pageErrors.push(`console.error: ${msg.text()}`);
+  });
+  page.on("response", (res) => {
+    if (res.status() >= 400 && !res.url().includes("favicon")) {
+      httpFailures.push(`${res.status()} ${res.url()}`);
+    }
+  });
+});
+
+test.after(async () => {
+  if (browser) await browser.close();
+});
+
+function assertNoRuntimeErrors(stage) {
+  assert.deepEqual(pageErrors, [], `Unexpected page/console errors during ${stage}`);
+  assert.deepEqual(httpFailures, [], `Unexpected HTTP >=400 responses during ${stage}`);
+}
+
+async function waitForDashboardReady() {
+  await page.waitForSelector(".kpi-card .kpi-value", { timeout: 15000 });
+  await page.waitForFunction(
+    () => {
+      const vals = [...document.querySelectorAll(".kpi-card .kpi-value")].map((el) => el.textContent.trim());
+      return vals.length > 0 && vals.some((v) => v && v !== "—" && v !== "0");
+    },
+    { timeout: 15000 }
+  );
+}
+
+test("demo_retail loads KPIs, ECharts canvases, facet filtering, pivot clicks, and record inspector with zero errors", async () => {
+  pageErrors = [];
+  httpFailures = [];
+
+  await page.goto(`${BASE_URL}/?p=demo_retail`, { waitUntil: "domcontentloaded" });
+  await waitForDashboardReady();
+
+  // Verify ECharts rendered non-zero canvases
+  const canvasCount = await page.locator(".chart-canvas canvas").count();
+  assert.ok(canvasCount >= 1, "Expected at least one rendered ECharts canvas");
+  const firstCanvasBox = await page.locator(".chart-canvas canvas").first().boundingBox();
+  assert.ok(firstCanvasBox && firstCanvasBox.width > 100 && firstCanvasBox.height > 80, "Expected visible chart canvas");
+
+  // Click a terms facet item -> active refinement chip & KPI share badge appear
+  await page.locator(".facet-card .facet-item").first().click();
+  await page.waitForSelector(".breadcrumbs .chip", { timeout: 10000 });
+  const chipCount = await page.locator(".breadcrumbs .chip").count();
+  assert.ok(chipCount >= 1, "Expected active refinement chip after clicking facet");
+  await page.waitForSelector(".kpi-share", { timeout: 10000 });
+
+  // Clear all filters
+  await page.locator(".breadcrumbs button").last().click();
+  await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length === 0, { timeout: 10000 });
+
+  // Click a 2D pivot heatmap cell -> filters both row & column dimensions
+  const pivotCells = page.locator(".pivot-cell");
+  if ((await pivotCells.count()) > 0) {
+    await pivotCells.first().click();
+    await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length >= 2, { timeout: 10000 });
+    await page.locator(".breadcrumbs button").last().click();
+    await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length === 0, { timeout: 10000 });
+  }
+
+  // Click a record row -> Record Inspector modal opens and closes cleanly
+  await page.locator(".row-clickable").first().click();
+  await page.waitForSelector(".modal-card .inspector-table", { timeout: 10000 });
+  const inspRows = await page.locator(".modal-card .inspector-table tr").count();
+  assert.ok(inspRows >= 3, "Expected Record Inspector table to list document fields");
+  await page.locator(".modal-card button").first().click();
+  await page.waitForFunction(() => !document.querySelector(".modal-card"), null, { timeout: 5000 });
+
+  assertNoRuntimeErrors("demo_retail explorer flow");
+});
+
+test("switching to demo_finance loads multi-fact dashboard with zero 404s and scoped actuals-only filter chips", async () => {
+  pageErrors = [];
+  httpFailures = [];
+
+  // Switch via the project dropdown (tests the cross-project switch race condition in a real browser!)
+  await page.waitForSelector(".topbar select option[value='demo_finance']", { state: "attached", timeout: 15000 });
+  const projectSelect = page.locator(".topbar select").first();
+  await projectSelect.selectOption("demo_finance");
+  await page.waitForFunction(
+    () => [...document.querySelectorAll(".kpi-card .kpi-label")].some((el) => /budget/i.test(el.textContent || "")),
+    null,
+    { timeout: 15000 }
+  );
+  await waitForDashboardReady();
+
+  const kpiLabels = (await page.locator(".kpi-card .kpi-label").allTextContents()).map((t) => t.trim().toUpperCase());
+  assert.ok(kpiLabels.some((l) => l.includes("ACTUAL")), `Expected Actuals KPI, got: ${kpiLabels}`);
+  assert.ok(kpiLabels.some((l) => l.includes("BUDGET")), `Expected Budget KPI, got: ${kpiLabels}`);
+
+  // Apply the "Vendor: AWS" preset (non-conformed actuals-only dimension)
+  const vendorPreset = page.locator(".preset-apply-btn", { hasText: "Vendor: AWS" });
+  assert.ok((await vendorPreset.count()) > 0, "Expected 'Vendor: AWS' preset on demo_finance");
+  await vendorPreset.first().click();
+  await page.waitForSelector(".breadcrumbs .chip", { timeout: 10000 });
+
+  const chipText = await page.locator(".breadcrumbs .chip").first().textContent();
+  assert.match(chipText || "", /actuals/i, `Expected scoped '(actuals)' hint in chip, got: ${chipText}`);
+
+  // Wait for filtered Solr query to finish and render KPI share badges
+  await page.waitForSelector(".kpi-share", { timeout: 10000 });
+  const shares = await page.locator(".kpi-share").allTextContents();
+  assert.ok(shares.some((s) => s.includes("100.0%")), `Expected Budget KPI to stay at 100.0%, shares: ${shares}`);
+
+  assertNoRuntimeErrors("demo_finance multi-fact flow");
+});
+
+test("switching to demo_helpdesk renders Dutch i18n UI and partial-word search highlights PostgreSQL", async () => {
+  pageErrors = [];
+  httpFailures = [];
+
+  await page.waitForSelector(".topbar select option[value='demo_helpdesk']", { state: "attached", timeout: 15000 });
+  const projectSelect = page.locator(".topbar select").first();
+  await projectSelect.selectOption("demo_helpdesk");
+  await page.waitForFunction(
+    () => (document.querySelector(".search-form button[type='submit']")?.textContent || "").trim() === "Zoeken",
+    null,
+    { timeout: 15000 }
+  );
+  await waitForDashboardReady();
+
+  // Dutch search button label
+  const submitText = (await page.locator(".search-form button[type='submit']").textContent())?.trim();
+  assert.equal(submitText, "Zoeken", "Expected Dutch UI button text 'Zoeken' on demo_helpdesk");
+
+  // Partial-word search 'postgr' matches and highlights PostgreSQL
+  await page.locator(".search-input").fill("postgr");
+  await page.locator(".search-form button[type='submit']").click();
+  await page.waitForSelector("mark.hl-mark", { timeout: 10000 });
+  const markTexts = await page.locator("mark.hl-mark").allTextContents();
+  assert.ok(
+    markTexts.some((t) => /postgr/i.test(t)),
+    `Expected partial-word highlight for PostgreSQL, got: ${markTexts.slice(0, 5)}`
+  );
+
+  assertNoRuntimeErrors("demo_helpdesk i18n and partial-word search");
+});
+
+test("YAML Editor drawer opens on component edit, shows contextual autocomplete, and renders inline + section buttons", async () => {
+  pageErrors = [];
+  httpFailures = [];
+
+  await page.goto(`${BASE_URL}/?p=demo_retail`, { waitUntil: "domcontentloaded" });
+  await waitForDashboardReady();
+
+  // Open KPIs component editor via pencil button
+  await page.locator(".kpi-edit-btn").first().click();
+  await page.waitForSelector(".drawer-panel .yaml-textarea", { timeout: 10000 });
+
+  // Place caret right after `format: ` inside the YAML textarea to trigger fixed-option autocomplete
+  const textarea = page.locator(".yaml-textarea");
+  const yamlText = await textarea.inputValue();
+  const fmtIdx = yamlText.indexOf("format:");
+  assert.ok(fmtIdx >= 0, "Expected 'format:' key inside KPI YAML");
+  const caretPos = fmtIdx + "format: ".length;
+  await textarea.focus();
+  await textarea.evaluate((el, pos) => {
+    el.setSelectionRange(pos, pos);
+    el.dispatchEvent(new Event("click", { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }));
+  }, caretPos);
+
+  await page.waitForSelector(".yaml-ac-menu .yaml-ac-item", { timeout: 5000 });
+  const acOptions = await page.locator(".yaml-ac-menu .yaml-ac-opt").allTextContents();
+  assert.ok(acOptions.includes("currency") && acOptions.includes("integer"), `Expected format options, got: ${acOptions}`);
+
+  // Close component drawer cleanly via Escape (first closes autocomplete, second closes drawer)
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".drawer-panel"), { timeout: 5000 });
+
+  // Open full Dashboard YAML from top-right ⋮ menu and verify inline `+` section buttons (including scroll sync)
+  await page.locator(".icon-menu-btn").click();
+  await page.locator(".topbar-menu-item", { hasText: /Dashboard YAML/i }).click();
+  await page.waitForSelector(".drawer-panel .yaml-textarea", { timeout: 10000 });
+  const dashTa = page.locator(".drawer-panel .yaml-textarea");
+  let addBtns = await page.locator(".yaml-inline-add-btn").count();
+  for (let scroll = 200; addBtns === 0 && scroll <= 1400; scroll += 200) {
+    await dashTa.evaluate((el, y) => {
+      el.scrollTop = y;
+      el.dispatchEvent(new Event("scroll"));
+    }, scroll);
+    await page.waitForTimeout(50);
+    addBtns = await page.locator(".yaml-inline-add-btn").count();
+  }
+  assert.ok(addBtns >= 1, `Expected inline '+' add buttons for dashboard sections, found ${addBtns}`);
+
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".drawer-panel"), { timeout: 5000 });
+
+  assertNoRuntimeErrors("YAML Editor drawer flow");
+});
+
+test("demo_jdbc_store rollup toggle works cleanly when core is loaded", async () => {
+  pageErrors = [];
+  httpFailures = [];
+
+  const options = await page.locator(".topbar select").first().locator("option").allTextContents();
+  if (!options.some((o) => o.includes("demo_jdbc_store"))) {
+    return; // Optional project when not seeded in minimal CI fixture
+  }
+
+  await page.locator(".topbar select").first().selectOption("demo_jdbc_store");
+  await waitForDashboardReady();
+
+  const rollup = page.locator(".rollup-toggle");
+  assert.ok((await rollup.count()) > 0, "Expected Roll up by Invoice toggle on demo_jdbc_store");
+  await rollup.click();
+  await page.waitForTimeout(400);
+  await waitForDashboardReady();
+
+  assertNoRuntimeErrors("demo_jdbc_store rollup toggle");
+});

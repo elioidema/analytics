@@ -25,20 +25,49 @@ jobs:
       - name: Check app.js ES module syntax
         run: node --input-type=module --check < ui/js/app.js
 
-      - name: Run UI test suite
+      - name: Run UI test suite with coverage
         run: |
           set -o pipefail
-          node --experimental-detect-module --test --test-reporter=spec ui/test/*.test.mjs | tee ui-test-output.txt
+          node --experimental-detect-module --experimental-test-coverage --test --test-reporter=spec ui/test/*.test.mjs | tee ui-test-output.txt
 
-      - name: Publish UI Test Summary
+      - name: Publish UI Test & Coverage Summary
         if: always()
         run: |
-          {
-            echo "## UI Tests (Zero-Build ESM)"
-            echo '```text'
-            cat ui-test-output.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import os, re
+
+          raw = open("ui-test-output.txt", encoding="utf-8").read() if os.path.exists("ui-test-output.txt") else ""
+          lines = raw.splitlines()
+          cov_idx = next((i for i, l in enumerate(lines) if "start of coverage report" in l), None)
+          spec_lines = lines[:cov_idx] if cov_idx is not None else lines
+          cov_lines = lines[cov_idx:] if cov_idx is not None else []
+
+          out = ["## UI Tests (Zero-Build ESM)", "", "```text", *spec_lines, "```"]
+
+          rows = []
+          for l in cov_lines:
+              m = re.match(r"^[ℹ#\s]*([^\s|]+)\s*\|\s*([0-9.]+)\s*\|\s*([0-9.]+)\s*\|\s*([0-9.]+)\s*\|", l)
+              if not m:
+                  continue
+              fpath, line_p, br_p, fn_p = m.groups()
+              norm = fpath.replace("\\", "/")
+              if norm.startswith("ui/js/"):
+                  rows.append((norm, float(line_p), float(br_p), float(fn_p)))
+
+          if rows:
+              out += [
+                  "",
+                  "### UI Module Coverage (`ui/js/`)",
+                  "",
+                  "| Source File | Line % | Branch % | Function % |",
+                  "| :--- | ---: | ---: | ---: |",
+              ]
+              for norm, lp, bp, fp in sorted(rows):
+                  out.append(f"| `{norm}` | {lp:.1f}% | {bp:.1f}% | {fp:.1f}% |")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(out) + "\n")
+          PY
 
   flow-and-integration-tests:
     name: Flow Unit & Live Solr Integration Tests
@@ -84,6 +113,29 @@ jobs:
 
       - name: Run Kotlin unit & live Solr tests with JaCoCo coverage
         run: gradle :flow:test :flow:jacocoTestReport
+
+      - name: Setup Node.js for browser E2E smoke tests
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Seed lightweight demo cores for E2E tests
+        run: |
+          ./build/dist/facetdash/engine/bin/flow.sh generate demo_retail --rows 500
+          ./build/dist/facetdash/engine/bin/flow.sh run demo_retail
+          ./build/dist/facetdash/engine/bin/flow.sh generate demo_finance --industry finance --rows 500
+          ./build/dist/facetdash/engine/bin/flow.sh run demo_finance
+          ./build/dist/facetdash/engine/bin/flow.sh generate demo_helpdesk --industry helpdesk --language nl --rows 500
+          ./build/dist/facetdash/engine/bin/flow.sh run demo_helpdesk
+          java build/dist/facetdash/projects/demo_jdbc_store/flow/sources/StoreDb.java --init --rows 250 --flow-dir build/dist/facetdash/projects/demo_jdbc_store/flow
+          ./build/dist/facetdash/engine/bin/flow.sh run demo_jdbc_store
+
+      - name: Run Playwright browser E2E smoke tests
+        run: |
+          set -o pipefail
+          npm install --no-save --prefix /tmp/pw playwright
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          NODE_PATH=/tmp/pw/node_modules node --test --test-reporter=spec ui/test/e2e/smoke.e2e.mjs | tee e2e-test-output.txt
 
       - name: Stop FacetDash Solr engine
         if: always()
@@ -162,6 +214,14 @@ jobs:
                       f"| **Total** | **{lcov}/{ltot} ({100.0 * lcov / ltot:.1f}%)** | "
                       f"**{bcov}/{btot} ({100.0 * bcov / btot:.1f}%)** |"
                   )
+
+          if os.path.exists("e2e-test-output.txt"):
+              summary.append("")
+              summary.append("## Browser E2E Smoke Tests (Playwright Chromium)")
+              summary.append("")
+              summary.append("```text")
+              summary.append(open("e2e-test-output.txt", encoding="utf-8").read().strip())
+              summary.append("```")
 
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
               f.write("\n".join(summary) + "\n")
