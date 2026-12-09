@@ -5,6 +5,7 @@
   <Set name="handler">
     <New class="org.eclipse.jetty.server.handler.ResourceHandler">
       <Set name="directoriesListed">false</Set>
+      <Set name="cacheControl">no-cache</Set>
       <Set name="welcomeFiles">
         <Array type="String">
           <Item>index.html</Item>
