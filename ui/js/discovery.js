@@ -60,6 +60,17 @@ export async function loadDashboard(project, fileName) {
   return parseYaml(text);
 }
 
+export async function loadEngineConfig() {
+  try {
+    const resp = await fetch("/config/config.yaml", { cache: "no-store" });
+    if (!resp.ok) return {};
+    const parsed = parseYaml(await resp.text());
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function loadFlowYaml(project) {
   const url = `/projects/${encodeURIComponent(project)}/flow/flow.yaml`;
   const resp = await fetch(url, { cache: "no-store" });
