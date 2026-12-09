@@ -9,6 +9,13 @@ import {
   parseSolrResponse,
 } from "./solr-compiler.js";
 import { formatValue, getFormatOptions } from "./metrics.js";
+import {
+  SUPPORTED_LANGUAGES,
+  readStoredLanguage,
+  writeStoredLanguage,
+  resolveLanguage,
+  createTranslator,
+} from "./i18n/index.js";
 import { ChartCard } from "./components/ChartCard.js";
 import { PivotCard } from "./components/PivotCard.js";
 import { YamlEditorDrawer } from "./components/YamlEditorDrawer.js";
@@ -38,7 +45,7 @@ function formatDashboardName(fileName) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function formatRangeChipLabel(dashboard, field, range, formatOpts) {
+function formatRangeChipLabel(dashboard, field, range, formatOpts, t) {
   if (range?.label) return range.label;
   const fDef = (dashboard?.facets || []).find((f) => f.field === field);
   const start = range?.start;
@@ -46,7 +53,7 @@ function formatRangeChipLabel(dashboard, field, range, formatOpts) {
   if (fDef?.type === "date_range" || field.startsWith("dt_")) {
     const s = start && start !== "*" ? String(start).slice(0, 10) : "…";
     const e = end && end !== "*" ? String(end).slice(0, 10) : "…";
-    return `${s} to ${e}`;
+    return t ? t("facet.rangeTo", { start: s, end: e }) : `${s} to ${e}`;
   }
   const isPlainNum = fDef?.format === "number" || fDef?.format === "integer";
   const sym = isPlainNum ? "" : (formatOpts?.currencySymbol || "$");
@@ -81,12 +88,15 @@ function formatInspectorValue(dashboard, field, value, formatOpts) {
   return Array.isArray(value) ? value.join(", ") : String(value);
 }
 
-function formatSortLabel(dashboard, sortStr) {
+function formatSortLabel(dashboard, sortStr, t) {
   if (!sortStr) return "";
   const parts = String(sortStr).trim().split(/\s+/);
   const field = parts[0];
   const dir = (parts[1] || "").toLowerCase();
-  if (field === "score") return dir ? `Relevance ${dir}` : "Relevance";
+  if (field === "score") {
+    const rel = t ? t("table.relevance") : "Relevance";
+    return dir ? `${rel} ${dir}` : rel;
+  }
   const label = getFieldLabel(dashboard, field);
   return dir ? `${label} ${dir}` : label;
 }
@@ -97,6 +107,7 @@ function App() {
   const initialYamlParam = useRef(new URLSearchParams(window.location.search).get("yaml"));
 
   const [engineConfig, setEngineConfig] = useState({});
+  const [userLang, setUserLang] = useState(() => readStoredLanguage());
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState("");
   const [dashboards, setDashboards] = useState([]);
@@ -257,9 +268,25 @@ function App() {
     };
   }, [showToolsMenu]);
 
+  const lang = useMemo(
+    () => resolveLanguage(dashboard, engineConfig, userLang),
+    [dashboard, engineConfig, userLang]
+  );
+
+  const t = useMemo(() => createTranslator(lang), [lang]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  const handleSelectLanguage = useCallback((nextLang) => {
+    setUserLang(nextLang);
+    writeStoredLanguage(nextLang);
+  }, []);
+
   const formatOpts = useMemo(
-    () => getFormatOptions(dashboard, engineConfig),
-    [dashboard, engineConfig]
+    () => getFormatOptions(dashboard, engineConfig, lang),
+    [dashboard, engineConfig, lang]
   );
 
   // 4. Execute Solr JSON Facet query whenever dashboard or navState changes
@@ -357,7 +384,7 @@ function App() {
     if (def.type === "date_range") {
       const start = rawMin ? `${rawMin}T00:00:00Z` : "*";
       const end = rawMax ? `${rawMax}T23:59:59Z` : "*";
-      const label = `${rawMin || "…"} to ${rawMax || "…"}`;
+      const label = t("facet.rangeTo", { start: rawMin || "…", end: rawMax || "…" });
       setNavState((prev) => ({
         ...prev,
         rangeFilters: { ...prev.rangeFilters, [def.field]: { start, end, label, inclusive: true } },
@@ -469,8 +496,8 @@ function App() {
     setPresetNameDraft("");
     setPresetNotice(
       matchIdx >= 0
-        ? `Updated preset "${label}" in dashboard YAML (unsaved).`
-        : `Added preset "${label}" to dashboard YAML (unsaved).`
+        ? t("presets.updatedNotice", { label })
+        : t("presets.addedNotice", { label })
     );
     clearTimeout(presetNoticeTimer.current);
     presetNoticeTimer.current = setTimeout(() => setPresetNotice(""), 6000);
@@ -701,14 +728,14 @@ function App() {
           <span>FacetDash</span>
         </div>
 
-        <select value=${project} onChange=${(e) => setProject(e.target.value)} title="User Project">
+        <select value=${project} onChange=${(e) => setProject(e.target.value)} title=${t("topbar.projectTitle")}>
           ${projects.map((p) => html`
-            <option value=${p.name}>${p.name} (${p.numDocs.toLocaleString()} docs)</option>
+            <option value=${p.name}>${p.name} (${t("topbar.docsCount", { n: formatValue(p.numDocs, "integer", formatOpts) })})</option>
           `)}
         </select>
 
         ${dashboards.length > 0 && html`
-          <select value=${dashFile} onChange=${(e) => setDashFile(e.target.value)} title="Dashboard Definition">
+          <select value=${dashFile} onChange=${(e) => setDashFile(e.target.value)} title=${t("topbar.dashboardTitle")}>
             ${dashboards.map((f) => html`<option value=${f}>${formatDashboardName(f)}</option>`)}
           </select>
         `}
@@ -722,12 +749,12 @@ function App() {
               onInput=${(e) => handleSearchInput(e.target.value)}
               onKeyDown=${(e) => { if (e.key === "Escape") setSuggestions(null); }}
               onBlur=${() => setTimeout(() => setSuggestions(null), 180)}
-              placeholder=${dashboard?.default_search?.placeholder || "Search..."}
+              placeholder=${dashboard?.default_search?.placeholder || t("topbar.searchPlaceholder")}
             />
             ${suggestions && html`
               <div class="typeahead-menu" onMouseDown=${(e) => e.preventDefault()}>
                 ${suggestions.dims.length > 0 && html`
-                  <div class="ta-section">Matching Refinements</div>
+                  <div class="ta-section">${t("typeahead.refinements")}</div>
                   ${suggestions.dims.map((d) => html`
                     <div
                       class="ta-item"
@@ -738,33 +765,33 @@ function App() {
                       }}
                     >
                       <span><span class="ta-badge">${d.label}</span> ${d.val}</span>
-                      <span class="ta-count">${d.count.toLocaleString()}</span>
+                      <span class="ta-count">${formatValue(d.count, "integer", formatOpts)}</span>
                     </div>
                   `)}
                 `}
                 ${suggestions.titles.length > 0 && html`
-                  <div class="ta-section">Matching Records</div>
-                  ${suggestions.titles.map((t) => html`
+                  <div class="ta-section">${t("typeahead.records")}</div>
+                  ${suggestions.titles.map((titleText) => html`
                     <div
                       class="ta-item"
                       onClick=${() => {
                         setSuggestions(null);
-                        setSearchDraft(t);
-                        setNavState((prev) => ({ ...prev, q: t, page: 0 }));
+                        setSearchDraft(titleText);
+                        setNavState((prev) => ({ ...prev, q: titleText, page: 0 }));
                       }}
                     >
-                      <span>${t}</span>
+                      <span>${titleText}</span>
                     </div>
                   `)}
                 `}
               </div>
             `}
           </div>
-          <button type="submit" class="btn btn-primary">Search</button>
+          <button type="submit" class="btn btn-primary">${t("topbar.searchBtn")}</button>
         </form>
 
         ${dashboard?.default_rollup && html`
-          <label class="rollup-toggle" title=${dashboard.default_rollup.label || "Rollup"}>
+          <label class="rollup-toggle" title=${dashboard.default_rollup.label || t("topbar.rollupDefault")}>
             <input
               type="checkbox"
               role="switch"
@@ -774,7 +801,7 @@ function App() {
             <span class="toggle-track" aria-hidden="true">
               <span class="toggle-thumb"></span>
             </span>
-            <span class="toggle-label">${dashboard.default_rollup.label || "Rollup"}</span>
+            <span class="toggle-label">${dashboard.default_rollup.label || t("topbar.rollupDefault")}</span>
           </label>
         `}
 
@@ -784,7 +811,7 @@ function App() {
               type="button"
               class="icon-menu-btn ${showToolsMenu ? "open" : ""}"
               onClick=${() => setShowToolsMenu((v) => !v)}
-              title="YAML & Diagnostics"
+              title=${t("topbar.toolsTitle")}
               aria-haspopup="menu"
               aria-expanded=${showToolsMenu}
             >
@@ -793,7 +820,7 @@ function App() {
                 <circle cx="8" cy="8" r="1.4" />
                 <circle cx="8" cy="13" r="1.4" />
               </svg>
-              ${isDirty && html`<span class="menu-dirty-dot" title="Unsaved dashboard YAML changes"></span>`}
+              ${isDirty && html`<span class="menu-dirty-dot" title=${t("topbar.unsavedTooltip")}></span>`}
             </button>
 
             ${showToolsMenu && html`
@@ -805,11 +832,11 @@ function App() {
                     role="menuitem"
                     onClick=${() => {
                       setShowToolsMenu(false);
-                      setEditorTarget({ mode: "dashboard", title: `Full Dashboard (${dashFile})` });
+                      setEditorTarget({ mode: "dashboard", title: t("drawer.fullDashboardTitle", { file: dashFile }) });
                     }}
                   >
-                    <span>Dashboard YAML</span>
-                    ${isDirty && html`<span class="menu-badge-dirty">Unsaved</span>`}
+                    <span>${t("topbar.dashboardYaml")}</span>
+                    ${isDirty && html`<span class="menu-badge-dirty">${t("topbar.unsaved")}</span>`}
                   </button>
                 `}
                 ${project && html`
@@ -819,13 +846,30 @@ function App() {
                     role="menuitem"
                     onClick=${() => {
                       setShowToolsMenu(false);
-                      setEditorTarget({ mode: "flow", title: "Dataset Mapping (flow.yaml)" });
+                      setEditorTarget({ mode: "flow", title: t("drawer.datasetTitle") });
                     }}
                   >
-                    <span>Dataset YAML</span>
+                    <span>${t("topbar.datasetYaml")}</span>
                     <span class="menu-meta">flow.yaml</span>
                   </button>
                 `}
+                <div class="topbar-menu-sep"></div>
+                <div class="topbar-menu-row">
+                  <span>${t("topbar.language")}</span>
+                  <div class="lang-pills">
+                    ${SUPPORTED_LANGUAGES.map((opt) => html`
+                      <button
+                        key=${opt.code}
+                        type="button"
+                        class="lang-pill ${lang === opt.code ? "active" : ""}"
+                        onClick=${() => handleSelectLanguage(opt.code)}
+                        title=${opt.label}
+                      >
+                        ${opt.short}
+                      </button>
+                    `)}
+                  </div>
+                </div>
                 ${result && html`
                   <div class="topbar-menu-sep"></div>
                   <button
@@ -838,8 +882,8 @@ function App() {
                     }}
                   >
                     <div>
-                      <div>${showDiag ? "Hide Solr Diagnostics" : "Solr Diagnostics"}</div>
-                      <div class="menu-sub">Solr ${result.qTime}ms · Total ${roundTripMs}ms</div>
+                      <div>${showDiag ? t("topbar.hideDiagnostics") : t("topbar.diagnostics")}</div>
+                      <div class="menu-sub">${t("topbar.diagnosticsTiming", { solr: result.qTime, total: roundTripMs })}</div>
                     </div>
                     ${showDiag && html`<span class="menu-check">✓</span>`}
                   </button>
@@ -871,18 +915,20 @@ function App() {
                       <button
                         class="facet-sort-btn"
                         onClick=${() => toggleFacetSort(def.field, activeSort)}
-                        title="Toggle sort between Metric and Count"
+                        title=${t("facet.sortTooltip")}
                       >
                         ${activeSort === "metric_desc"
-                          ? (def.metric_format && def.metric_format !== "currency" ? "By Val" : `By ${formatOpts.currencySymbol}`)
-                          : "By #"}
+                          ? (def.metric_format && def.metric_format !== "currency"
+                              ? t("facet.byValue")
+                              : t("facet.byCurrency", { sym: formatOpts.currencySymbol }))
+                          : t("facet.byCount")}
                       </button>
                     `}
                     <button
                       class="yaml-edit-btn"
-                      onClick=${() => setEditorTarget({ mode: "component", section: "facets", index: facetIdx, title: `Facet: ${def.label}` })}
-                      title="Edit this facet's YAML"
-                      aria-label="Edit this facet's YAML"
+                      onClick=${() => setEditorTarget({ mode: "component", section: "facets", index: facetIdx, title: t("drawer.facetTitle", { name: def.label }) })}
+                      title=${t("facet.editTooltip")}
+                      aria-label=${t("facet.editTooltip")}
                     >
                       <${PencilIcon} />
                     </button>
@@ -891,7 +937,7 @@ function App() {
 
                 ${def.type === "hierarchy" && hierCrumbs.length > 0 && html`
                   <div class="hier-trail">
-                    <span class="hier-crumb" onClick=${() => setHierarchy(def.field, null)}>All</span>
+                    <span class="hier-crumb" onClick=${() => setHierarchy(def.field, null)}>${t("facet.all")}</span>
                     ${hierCrumbs.map((seg, idx) => {
                       const targetPath = `${idx}/${hierCrumbs.slice(0, idx + 1).join("/")}`;
                       return html`
@@ -906,7 +952,7 @@ function App() {
                   <input
                     class="facet-search"
                     type="text"
-                    placeholder="Filter ${def.label.toLowerCase()}..."
+                    placeholder=${t("facet.filterPlaceholder", { label: def.label.toLowerCase() })}
                     value=${facetSearchDraft[def.field] ?? ""}
                     onInput=${(e) => handleFacetSearchInput(def.field, e.target.value)}
                   />
@@ -920,7 +966,7 @@ function App() {
                     <input
                       class="range-input"
                       type=${def.type === "date_range" ? "date" : "number"}
-                      placeholder=${def.type === "date_range" ? "From" : "Min"}
+                      placeholder=${def.type === "date_range" ? t("facet.from") : t("facet.min")}
                       value=${customRanges[def.field]?.min ?? ""}
                       onInput=${(e) => setCustomRanges((p) => ({ ...p, [def.field]: { ...p[def.field], min: e.target.value } }))}
                     />
@@ -928,17 +974,17 @@ function App() {
                     <input
                       class="range-input"
                       type=${def.type === "date_range" ? "date" : "number"}
-                      placeholder=${def.type === "date_range" ? "To" : "Max"}
+                      placeholder=${def.type === "date_range" ? t("facet.to") : t("facet.max")}
                       value=${customRanges[def.field]?.max ?? ""}
                       onInput=${(e) => setCustomRanges((p) => ({ ...p, [def.field]: { ...p[def.field], max: e.target.value } }))}
                     />
-                    <button type="submit" class="range-go-btn">Go</button>
+                    <button type="submit" class="range-go-btn">${t("facet.go")}</button>
                   </form>
                 `}
 
                 <ul class="facet-list">
                   ${buckets.length === 0 && html`
-                    <li style="padding:6px 8px; color:#94a3b8; font-size:12px;">No further refinements</li>
+                    <li style="padding:6px 8px; color:#94a3b8; font-size:12px;">${t("facet.noRefinements")}</li>
                   `}
                   ${buckets.map((b) => {
                     const isSelected = def.type === "range" || def.type === "date_range"
@@ -977,7 +1023,7 @@ function App() {
                           ${b.metricVal !== null && html`
                             <span class="facet-metric">${formatValue(b.metricVal, def.metric_format || "currency", formatOpts)}</span>
                           `}
-                          <span>${b.count.toLocaleString()}</span>
+                          <span>${formatValue(b.count, "integer", formatOpts)}</span>
                         </div>
                       </li>
                     `;
@@ -988,12 +1034,12 @@ function App() {
                   <div class="facet-footer">
                     ${canShowMore && html`
                       <button class="facet-more-btn" onClick=${() => expandFacetLimit(def.field, currentLimit, 15)}>
-                        Show more (${numBuckets - buckets.length} left)
+                        ${t("facet.showMore", { n: formatValue(numBuckets - buckets.length, "integer", formatOpts) })}
                       </button>
                     `}
                     ${isExpanded && html`
                       <button class="facet-more-btn" onClick=${() => resetFacetLimit(def.field)}>
-                        Show less
+                        ${t("facet.showLess")}
                       </button>
                     `}
                   </div>
@@ -1010,8 +1056,8 @@ function App() {
           ${showDiag && lastPayload && html`
             <div class="card">
               <div class="card-header">
-                <span>Solr JSON Facet Request Diagnostics (POST /solr/${project}/query)</span>
-                <button class="btn" onClick=${() => setShowDiag(false)}>Close</button>
+                <span>${t("diag.title", { project })}</span>
+                <button class="btn" onClick=${() => setShowDiag(false)}>${t("common.close")}</button>
               </div>
               <pre class="diag-pre">${JSON.stringify(lastPayload, null, 2)}</pre>
             </div>
@@ -1019,10 +1065,10 @@ function App() {
 
           ${hasFilters && html`
             <div class="breadcrumbs">
-              <strong style="font-size:12px; color:#475569;">Active Refinements:</strong>
+              <strong style="font-size:12px; color:#475569;">${t("filters.active")}</strong>
               ${navState.q && html`
                 <span class="chip">
-                  Search: "${navState.q}"
+                  ${t("filters.searchChip", { q: navState.q })}
                   <button onClick=${() => { setSearchDraft(""); setNavState((p) => ({ ...p, q: "", page: 0 })); }}>×</button>
                 </span>
               `}
@@ -1041,7 +1087,7 @@ function App() {
                 `)
               )}
               ${Object.entries(navState.rangeFilters).map(([field, r]) => {
-                const chipLabel = formatRangeChipLabel(dashboard, field, r, formatOpts);
+                const chipLabel = formatRangeChipLabel(dashboard, field, r, formatOpts, t);
                 return html`
                   <span class="chip">
                     ${getFieldLabel(dashboard, field)}: ${chipLabel}
@@ -1049,13 +1095,13 @@ function App() {
                   </span>
                 `;
               })}
-              <button class="btn" style="margin-left:auto;" onClick=${clearAll}>Clear All</button>
+              <button class="btn" style="margin-left:auto;" onClick=${clearAll}>${t("filters.clearAll")}</button>
             </div>
           `}
 
           ${dashboard && ((dashboard.presets?.length || 0) > 0 || hasViewChanges || presetFormOpen || presetNotice) && html`
             <div class="presets-bar">
-              <span class="presets-label">Presets:</span>
+              <span class="presets-label">${t("presets.label")}</span>
               ${(dashboard.presets || []).map((pr) => {
                 const key = pr.id || pr.label;
                 const isActive = activePresetId === key;
@@ -1068,14 +1114,14 @@ function App() {
                       type="button"
                       class="preset-del"
                       onClick=${() => removePreset(key)}
-                      title="Remove preset from dashboard YAML"
+                      title=${t("presets.removeTooltip")}
                     >×</button>
                   </span>
                 `;
               })}
               ${hasViewChanges && !presetFormOpen && html`
                 <button type="button" class="preset-pill preset-pin" onClick=${openSavePresetForm}>
-                  + Save to Preset
+                  ${t("presets.saveBtn")}
                 </button>
               `}
               ${presetFormOpen && html`
@@ -1084,16 +1130,16 @@ function App() {
                     ref=${presetInputRef}
                     class="preset-save-input"
                     type="text"
-                    placeholder="Preset name..."
+                    placeholder=${t("presets.namePlaceholder")}
                     value=${presetNameDraft}
                     onInput=${(e) => setPresetNameDraft(e.target.value)}
                     onKeyDown=${(e) => { if (e.key === "Escape") setPresetFormOpen(false); }}
                   />
                   <button type="submit" class="btn btn-primary preset-save-btn" disabled=${!presetNameDraft.trim()}>
-                    Save
+                    ${t("common.save")}
                   </button>
                   <button type="button" class="btn preset-save-btn" onClick=${() => setPresetFormOpen(false)}>
-                    Cancel
+                    ${t("common.cancel")}
                   </button>
                 </form>
               `}
@@ -1103,8 +1149,8 @@ function App() {
                   <button
                     type="button"
                     class="preset-notice-link"
-                    onClick=${() => setEditorTarget({ mode: "dashboard", title: `Full Dashboard (${dashFile})` })}
-                  >View YAML</button>
+                    onClick=${() => setEditorTarget({ mode: "dashboard", title: t("drawer.fullDashboardTitle", { file: dashFile }) })}
+                  >${t("presets.viewYaml")}</button>
                 </span>
               `}
             </div>
@@ -1115,9 +1161,9 @@ function App() {
             <section class="kpi-section">
               <button
                 class="yaml-edit-btn kpi-edit-btn"
-                onClick=${() => setEditorTarget({ mode: "component", section: "kpis", title: "KPIs Block" })}
-                title="Edit KPIs YAML"
-                aria-label="Edit KPIs YAML"
+                onClick=${() => setEditorTarget({ mode: "component", section: "kpis", title: t("drawer.kpisTitle") })}
+                title=${t("kpi.editTooltip")}
+                aria-label=${t("kpi.editTooltip")}
               >
                 <${PencilIcon} />
               </button>
@@ -1127,7 +1173,7 @@ function App() {
                     <div class="kpi-label">${k.label}</div>
                     <div class="kpi-value">${formatValue(k.value, k.format, formatOpts)}</div>
                     ${k.shareOfTotal !== null && k.shareOfTotal !== undefined && html`
-                      <div class="kpi-share">${(k.shareOfTotal * 100).toFixed(1)}% of total</div>
+                      <div class="kpi-share">${t("kpi.shareOfTotal", { pct: (k.shareOfTotal * 100).toFixed(1) })}</div>
                     `}
                   </div>
                 `)}
@@ -1147,12 +1193,13 @@ function App() {
                           key=${ch.def.id || ch.chartIndex}
                           chart=${ch}
                           formatOpts=${formatOpts}
+                          t=${t}
                           onBucketClick=${handleChartClick}
                           onEditYaml=${() => setEditorTarget({
                             mode: "component",
                             section: "charts",
                             index: ch.chartIndex,
-                            title: `Chart: ${ch.def.title}`,
+                            title: t("drawer.chartTitle", { name: ch.def.title }),
                           })}
                         />
                       `)}
@@ -1168,13 +1215,14 @@ function App() {
                   key=${pv.def.id || `pivot-${pivotIdx}`}
                   pivot=${pv}
                   formatOpts=${formatOpts}
+                  t=${t}
                   onCellClick=${refinePair}
                   onSingleRefine=${toggleTerm}
                   onEditYaml=${() => setEditorTarget({
                     mode: "component",
                     section: "pivots",
                     index: pivotIdx,
-                    title: `Pivot: ${pv.def.title}`,
+                    title: t("drawer.pivotTitle", { name: pv.def.title }),
                   })}
                 />
               `);
@@ -1187,22 +1235,24 @@ function App() {
                 <section class="card" key="sec-records-table">
                   <div class="card-header">
                     <span>
-                      ${`${navState?.rollup ? "Rolled-Up Entities" : "Matching Records"} (${result.numFound.toLocaleString()})`}
+                      ${navState?.rollup
+                        ? t("table.rolledUpEntities", { n: formatValue(result.numFound, "integer", formatOpts) })
+                        : t("table.matchingRecords", { n: formatValue(result.numFound, "integer", formatOpts) })}
                     </span>
                     <div style="display:flex; align-items:center; gap:8px;">
                       ${navState.sort && !isColumnSorted && html`
                         <span style="font-size:12px; color:#64748b; font-weight:400;">
-                          Sort: ${formatSortLabel(dashboard, navState.sort)}
+                          ${t("table.sort", { sort: formatSortLabel(dashboard, navState.sort, t) })}
                         </span>
                       `}
-                      <button class="btn" disabled=${exporting} onClick=${handleExportCsv} title="Download up to 50,000 filtered rows directly from Solr as CSV">
-                        ${exporting ? "Exporting..." : "Export CSV"}
+                      <button class="btn" disabled=${exporting} onClick=${handleExportCsv} title=${t("table.exportTooltip")}>
+                        ${exporting ? t("table.exporting") : t("table.exportCsv")}
                       </button>
                       <button
                         class="yaml-edit-btn"
-                        onClick=${() => setEditorTarget({ mode: "component", section: "records_table", title: "Records Table" })}
-                        title="Edit records_table YAML"
-                        aria-label="Edit records_table YAML"
+                        onClick=${() => setEditorTarget({ mode: "component", section: "records_table", title: t("drawer.recordsTableTitle") })}
+                        title=${t("table.editTooltip")}
+                        aria-label=${t("table.editTooltip")}
                       >
                         <${PencilIcon} />
                       </button>
@@ -1244,19 +1294,22 @@ function App() {
                   </div>
                   <div class="pagination">
                     <span>
-                      Page ${(navState.page || 0) + 1} of ${totalPages.toLocaleString()}
+                      ${t("table.pageOf", {
+                        page: formatValue((navState.page || 0) + 1, "integer", formatOpts),
+                        total: formatValue(totalPages, "integer", formatOpts),
+                      })}
                     </span>
                     <div style="display:flex; gap:6px;">
                       <button
                         class="btn"
                         disabled=${(navState.page || 0) <= 0}
                         onClick=${() => setNavState((p) => ({ ...p, page: Math.max(0, p.page - 1) }))}
-                      >Previous</button>
+                      >${t("table.previous")}</button>
                       <button
                         class="btn"
                         disabled=${(navState.page || 0) + 1 >= totalPages}
                         onClick=${() => setNavState((p) => ({ ...p, page: p.page + 1 }))}
-                      >Next</button>
+                      >${t("table.next")}</button>
                     </div>
                   </div>
                 </section>
@@ -1273,8 +1326,8 @@ function App() {
         <div class="modal-backdrop" onClick=${() => setSelectedDoc(null)}>
           <div class="modal-card" onClick=${(e) => e.stopPropagation()}>
             <div class="card-header">
-              <span>Record Inspector — ${selectedDoc.id}</span>
-              <button class="btn" onClick=${() => setSelectedDoc(null)}>Close</button>
+              <span>${t("inspector.title", { id: selectedDoc.id })}</span>
+              <button class="btn" onClick=${() => setSelectedDoc(null)}>${t("common.close")}</button>
             </div>
             <div class="modal-body">
               <table class="inspector-table">
@@ -1306,6 +1359,7 @@ function App() {
         flowYamlText=${flowYamlText}
         flowError=${flowError}
         schemaFields=${schemaFields}
+        t=${t}
         onClose=${() => setEditorTarget(null)}
         onSwitchTarget=${(next) => setEditorTarget(next)}
         onApplyDashboard=${handleApplyDashboard}

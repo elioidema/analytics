@@ -4,7 +4,7 @@ import { PencilIcon } from "./Icons.js";
 
 const PALETTE = ["#2563eb", "#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
 
-export function ChartCard({ chart, formatOpts, onBucketClick, onEditYaml }) {
+export function ChartCard({ chart, formatOpts, t, onBucketClick, onEditYaml }) {
   const containerRef = useRef(null);
   const instanceRef = useRef(null);
 
@@ -201,7 +201,12 @@ export function ChartCard({ chart, formatOpts, onBucketClick, onEditYaml }) {
       <div class="card-header">
         <span>${chart.def.title}</span>
         ${onEditYaml && html`
-          <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this chart's YAML" aria-label="Edit this chart's YAML">
+          <button
+            class="yaml-edit-btn"
+            onClick=${onEditYaml}
+            title=${t ? t("chart.editTooltip") : "Edit this chart's YAML"}
+            aria-label=${t ? t("chart.editTooltip") : "Edit this chart's YAML"}
+          >
             <${PencilIcon} />
           </button>
         `}

@@ -86,6 +86,7 @@ export function YamlEditorDrawer({
   flowYamlText,
   flowError,
   schemaFields,
+  t,
   onClose,
   onSwitchTarget,
   onApplyDashboard,
@@ -100,6 +101,7 @@ export function YamlEditorDrawer({
   const textareaRef = useRef(null);
   const initialTextRef = useRef("");
   const fileHandles = useRef({});
+  const tr = t || ((k) => k);
 
   useEffect(() => {
     setParseError(null);
@@ -125,14 +127,14 @@ export function YamlEditorDrawer({
     const parsed = parseYamlText(rawText);
     if (target.mode === "dashboard") {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("Dashboard YAML must be a mapping/object.");
+        throw new Error(tr("drawer.errDashboardObject"));
       }
       return parsed;
     }
     const nextDash = JSON.parse(JSON.stringify(dashboard));
     if (target.mode === "add") {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("New component YAML must be a single object.");
+        throw new Error(tr("drawer.errNewComponentObject"));
       }
       const arr = [...(nextDash[target.section] || []), parsed];
       nextDash[target.section] = arr;
@@ -140,19 +142,19 @@ export function YamlEditorDrawer({
     }
     if (target.mode === "component") {
       if (target.section === "kpis") {
-        if (!Array.isArray(parsed)) throw new Error("KPIs block must be a YAML list.");
+        if (!Array.isArray(parsed)) throw new Error(tr("drawer.errKpisList"));
         nextDash.kpis = parsed;
       } else if (target.section === "presets") {
-        if (!Array.isArray(parsed)) throw new Error("Presets block must be a YAML list.");
+        if (!Array.isArray(parsed)) throw new Error(tr("drawer.errPresetsList"));
         nextDash.presets = parsed;
       } else if (target.section === "records_table") {
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("records_table must be a YAML object.");
+          throw new Error(tr("drawer.errRecordsTableObject"));
         }
         nextDash.records_table = parsed;
       } else if (target.section === "facets" || target.section === "charts" || target.section === "pivots") {
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("Component YAML must be a single object.");
+          throw new Error(tr("drawer.errComponentObject"));
         }
         const arr = [...(nextDash[target.section] || [])];
         arr[target.index] = parsed;
@@ -161,7 +163,7 @@ export function YamlEditorDrawer({
       return nextDash;
     }
     return dashboard;
-  }, [target, dashboard]);
+  }, [target, dashboard, tr]);
 
   const handleCloseWithApply = useCallback(() => {
     if (!target) return;
@@ -176,7 +178,7 @@ export function YamlEditorDrawer({
       if (target.mode === "flow") {
         const parsed = parseYamlText(text);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("flow.yaml must be a valid YAML object.");
+          throw new Error(tr("drawer.errFlowObject"));
         }
         onUpdateFlowYaml(text);
         setParseError(null);
@@ -190,7 +192,7 @@ export function YamlEditorDrawer({
     } catch (e) {
       setParseError(e.message);
     }
-  }, [target, text, buildFullDashboardFromEditor, onApplyDashboard, onUpdateFlowYaml, onClose]);
+  }, [target, text, buildFullDashboardFromEditor, onApplyDashboard, onUpdateFlowYaml, onClose, tr]);
 
   useEffect(() => {
     if (!target) return;
@@ -274,7 +276,7 @@ export function YamlEditorDrawer({
         initialTextRef.current = content;
       }
       triggerDownload(filename, content);
-      setStatusMsg(`Downloaded ${filename}`);
+      setStatusMsg(tr("drawer.downloaded", { file: filename }));
     } catch (e) {
       setParseError(e.message);
     }
@@ -305,11 +307,11 @@ export function YamlEditorDrawer({
         if (target.mode !== "flow" && nextDash && onMarkSaved) {
           onMarkSaved(nextDash);
         }
-        setStatusMsg(`Saved directly to ${handle.name}`);
+        setStatusMsg(tr("drawer.savedDirectly", { file: handle.name }));
       } else {
         initialTextRef.current = content;
         triggerDownload(filename, content);
-        setStatusMsg(`Downloaded ${filename}`);
+        setStatusMsg(tr("drawer.downloaded", { file: filename }));
       }
     } catch (e) {
       if (e.name !== "AbortError") setParseError(e.message);
@@ -319,7 +321,7 @@ export function YamlEditorDrawer({
   const copyFlowCmd = () => {
     const cmd = `.\\engine\\bin\\flow.cmd run ${project}`;
     navigator.clipboard?.writeText(cmd);
-    setStatusMsg(`Copied: ${cmd}`);
+    setStatusMsg(tr("drawer.copied", { cmd }));
   };
 
   const isFileMode = target.mode === "dashboard" || target.mode === "flow";
@@ -336,8 +338,8 @@ export function YamlEditorDrawer({
         <div class="drawer-header">
           <div>
             <div class="drawer-title">
-              ${target.title || "YAML Editor"}
-              ${target.mode !== "flow" && (isDirty || isModified) && html`<span class="dirty-badge">Unsaved</span>`}
+              ${target.title || tr("drawer.defaultTitle")}
+              ${target.mode !== "flow" && (isDirty || isModified) && html`<span class="dirty-badge">${tr("topbar.unsaved")}</span>`}
             </div>
             <div class="drawer-subtitle">
               ${target.mode === "flow"
@@ -348,18 +350,18 @@ export function YamlEditorDrawer({
           <button
             class="btn"
             onClick=${handleCloseWithApply}
-            title=${isModified || target.mode === "add" ? "Apply changes and close (Esc / Ctrl+Enter)" : "Close (Esc)"}
+            title=${isModified || target.mode === "add" ? tr("drawer.closeApplyTooltip") : tr("drawer.closeTooltip")}
           >
-            Close
+            ${tr("common.close")}
           </button>
         </div>
 
         ${target.mode === "dashboard" && html`
           <div class="drawer-add-strip">
-            <span class="drawer-add-label">Quick add:</span>
-            <button class="mini-add-btn" onClick=${() => onSwitchTarget({ mode: "add", section: "facets", title: "Add Facet" })}>+ Facet</button>
-            <button class="mini-add-btn" onClick=${() => onSwitchTarget({ mode: "add", section: "charts", title: "Add Chart" })}>+ Chart</button>
-            <button class="mini-add-btn" onClick=${() => onSwitchTarget({ mode: "add", section: "pivots", title: "Add Pivot" })}>+ Pivot</button>
+            <span class="drawer-add-label">${tr("drawer.quickAdd")}</span>
+            <button class="mini-add-btn" onClick=${() => onSwitchTarget({ mode: "add", section: "facets", title: tr("drawer.addFacetTitle") })}>${tr("drawer.addFacetBtn")}</button>
+            <button class="mini-add-btn" onClick=${() => onSwitchTarget({ mode: "add", section: "charts", title: tr("drawer.addChartTitle") })}>${tr("drawer.addChartBtn")}</button>
+            <button class="mini-add-btn" onClick=${() => onSwitchTarget({ mode: "add", section: "pivots", title: tr("drawer.addPivotTitle") })}>${tr("drawer.addPivotBtn")}</button>
           </div>
         `}
 
@@ -367,7 +369,7 @@ export function YamlEditorDrawer({
         ${schemaFields && schemaFields.length > 0 && html`
           <div class="field-picker">
             <div class="field-picker-hdr" onClick=${() => setShowFields((v) => !v)}>
-              <span>Indexed Fields (${schemaFields.length}) — click to insert</span>
+              <span>${tr("drawer.indexedFields", { n: schemaFields.length })}</span>
               <span>${showFields ? "▾" : "▸"}</span>
             </div>
             ${showFields && html`
@@ -377,7 +379,7 @@ export function YamlEditorDrawer({
                     key=${f.name}
                     class="field-chip field-chip-${f.group}"
                     onClick=${() => insertAtCursor(f.name)}
-                    title="${f.name} (${f.type}) — click to insert"
+                    title=${tr("drawer.fieldChipTooltip", { name: f.name, type: f.type })}
                   >
                     ${f.name}
                   </button>
@@ -410,21 +412,21 @@ export function YamlEditorDrawer({
           <div class="drawer-footer">
             <div class="drawer-actions-left">
               ${canDiscard && html`
-                <button class="btn" onClick=${onClose} title="Close without applying edits">
-                  ${target.mode === "add" ? "Cancel" : "Discard"}
+                <button class="btn" onClick=${onClose} title=${tr("drawer.discardTooltip")}>
+                  ${target.mode === "add" ? tr("common.cancel") : tr("common.discard")}
                 </button>
               `}
               ${canReset && html`
-                <button class="btn" onClick=${onResetDashboard} title="Revert all unsaved dashboard edits">
-                  Reset
+                <button class="btn" onClick=${onResetDashboard} title=${tr("drawer.resetTooltip")}>
+                  ${tr("common.reset")}
                 </button>
               `}
               ${canDelete && html`
                 <button
                   class="icon-danger-btn"
                   onClick=${handleRemoveComponent}
-                  title="Remove component"
-                  aria-label="Remove component"
+                  title=${tr("drawer.removeTooltip")}
+                  aria-label=${tr("drawer.removeTooltip")}
                 >
                   <${TrashIcon} size=${14} />
                 </button>
@@ -434,11 +436,11 @@ export function YamlEditorDrawer({
             ${isFileMode && html`
               <div class="drawer-actions-right">
                 <button class="btn" disabled=${Boolean(parseError)} onClick=${handleDownload}>
-                  Download YAML
+                  ${tr("drawer.downloadYaml")}
                 </button>
                 ${canDirectSave && html`
                   <button class="btn btn-save" disabled=${Boolean(parseError)} onClick=${handleSaveToFile}>
-                    Save to File
+                    ${tr("drawer.saveToFile")}
                   </button>
                 `}
               </div>
@@ -448,8 +450,8 @@ export function YamlEditorDrawer({
 
         ${target.mode === "flow" && html`
           <div class="drawer-hint">
-            <span>After saving <code>flow.yaml</code>, re-ingest via:</span>
-            <code class="hint-cmd" onClick=${copyFlowCmd} title="Click to copy">engine\\bin\\flow.cmd run ${project}</code>
+            <span>${tr("drawer.flowHint")}</span>
+            <code class="hint-cmd" onClick=${copyFlowCmd} title=${tr("drawer.clickToCopy")}>engine\\bin\\flow.cmd run ${project}</code>
           </div>
         `}
       </aside>

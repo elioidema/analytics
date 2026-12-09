@@ -2,7 +2,8 @@ import { html, useState } from "../../vendor/htm-preact.mjs";
 import { formatValue } from "../metrics.js";
 import { PencilIcon } from "./Icons.js";
 
-export function PivotCard({ pivot, formatOpts, onCellClick, onSingleRefine, onEditYaml }) {
+export function PivotCard({ pivot, formatOpts, t, onCellClick, onSingleRefine, onEditYaml }) {
+  const tr = t || ((k) => k);
   const { def, cols, rows } = pivot;
   const metrics = def.metrics || [{ id: "count", label: "Count", expr: "count()", format: "integer" }];
   const [activeMetricId, setActiveMetricId] = useState(metrics[0]?.id || "count");
@@ -35,7 +36,7 @@ export function PivotCard({ pivot, formatOpts, onCellClick, onSingleRefine, onEd
             </div>
           `}
           ${onEditYaml && html`
-            <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this pivot's YAML" aria-label="Edit this pivot's YAML">
+            <button class="yaml-edit-btn" onClick=${onEditYaml} title=${tr("pivot.editTooltip")} aria-label=${tr("pivot.editTooltip")}>
               <${PencilIcon} />
             </button>
           `}
@@ -47,20 +48,20 @@ export function PivotCard({ pivot, formatOpts, onCellClick, onSingleRefine, onEd
             <tr>
               <th>${def.rows.label || def.rows.field}</th>
               ${cols.map((c) => html`
-                <th class="td-num pivot-hdr-click" onClick=${() => onSingleRefine(def.cols.field, c)} title="Filter by ${c}">
+                <th class="td-num pivot-hdr-click" onClick=${() => onSingleRefine(def.cols.field, c)} title=${tr("pivot.filterBy", { val: c })}>
                   ${c}
                 </th>
               `)}
-              <th class="td-num pivot-total-hdr">Total</th>
+              <th class="td-num pivot-total-hdr">${tr("pivot.total")}</th>
             </tr>
           </thead>
           <tbody>
             ${rows.length === 0 && html`
-              <tr><td colspan=${cols.length + 2} style="text-align:center; color:#94a3b8; padding:16px;">No matching cross-tab data</td></tr>
+              <tr><td colspan=${cols.length + 2} style="text-align:center; color:#94a3b8; padding:16px;">${tr("pivot.empty")}</td></tr>
             `}
             ${rows.map((r) => html`
               <tr key=${r.val}>
-                <td class="pivot-row-hdr" onClick=${() => onSingleRefine(def.rows.field, r.val)} title="Filter by ${r.val}">
+                <td class="pivot-row-hdr" onClick=${() => onSingleRefine(def.rows.field, r.val)} title=${tr("pivot.filterBy", { val: r.val })}>
                   ${r.val}
                 </td>
                 ${cols.map((c) => {
@@ -72,7 +73,14 @@ export function PivotCard({ pivot, formatOpts, onCellClick, onSingleRefine, onEd
                       class="td-num pivot-cell"
                       style=${intensity > 0 ? `background: rgba(37, 99, 235, ${intensity.toFixed(3)})` : ""}
                       onClick=${() => cell && onCellClick(def.rows.field, r.val, def.cols.field, c)}
-                      title=${cell ? `${r.val} × ${c}: ${formatValue(val, activeMetric.format, formatOpts)} (${cell.count.toLocaleString()} rows)` : "No records"}
+                      title=${cell
+                        ? tr("pivot.cellTooltip", {
+                            row: r.val,
+                            col: c,
+                            val: formatValue(val, activeMetric.format, formatOpts),
+                            count: formatValue(cell.count, "integer", formatOpts),
+                          })
+                        : tr("pivot.noRecords")}
                     >
                       ${val !== null ? formatValue(val, activeMetric.format, formatOpts) : "—"}
                     </td>

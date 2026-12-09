@@ -2,4 +2,5 @@ port: 8080
 heap: 3g
 projects_dir: ../projects
 currency: USD
+# language: en   # UI language: en, nl
 # locale: en-US

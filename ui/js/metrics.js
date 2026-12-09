@@ -1,3 +1,5 @@
+import { getDefaultLocaleForLang } from "./i18n/index.js";
+
 const symbolCache = new Map();
 
 export function getCurrencySymbol(currency = "USD", locale = "en-US") {
@@ -29,9 +31,10 @@ export function getCurrencySymbol(currency = "USD", locale = "en-US") {
   return sym;
 }
 
-export function getFormatOptions(dashboard, engineConfig = null) {
+export function getFormatOptions(dashboard, engineConfig = null, lang = null) {
   const currency = String(dashboard?.currency || engineConfig?.currency || "USD").trim().toUpperCase() || "USD";
-  const locale = String(dashboard?.locale || engineConfig?.locale || "en-US").trim() || "en-US";
+  const fallbackLocale = lang ? getDefaultLocaleForLang(lang) : "en-US";
+  const locale = String(dashboard?.locale || engineConfig?.locale || fallbackLocale).trim() || fallbackLocale;
   const currencySymbol = getCurrencySymbol(currency, locale);
   return { currency, locale, currencySymbol };
 }

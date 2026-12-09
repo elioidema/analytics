@@ -271,6 +271,39 @@ body {
   font-weight: 700;
   font-size: 13px;
 }
+.topbar-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+.lang-pills {
+  display: inline-flex;
+  gap: 3px;
+}
+.lang-pill {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--muted);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lang-pill:hover {
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+.lang-pill.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
 
 /* Main Workspace Layout */
 .workspace {
