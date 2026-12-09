@@ -13,14 +13,21 @@ fun main(args: Array<String>) {
     }
 
     val command = args[0].lowercase()
+    if (command == "help" || command == "--help" || command == "-h") {
+        printUsage()
+        return
+    }
     val positional = mutableListOf<String>()
     val options = mutableMapOf<String, String>()
 
-    val booleanFlags = setOf("stdin", "stream")
+    val booleanFlags = setOf("stdin", "stream", "help")
     var i = 1
     while (i < args.size) {
         val a = args[i]
-        if (a.startsWith("--")) {
+        if (a == "-h" || a == "--help") {
+            printUsage()
+            return
+        } else if (a.startsWith("--")) {
             val eqIdx = a.indexOf('=')
             if (eqIdx > 0) {
                 options[a.substring(2, eqIdx)] = a.substring(eqIdx + 1)
@@ -54,11 +61,34 @@ fun main(args: Array<String>) {
             initProject(projectsDir.resolve(project), project)
         }
         "generate" -> {
-            val project = positional.firstOrNull() ?: fail("Usage: flow generate <project-name> [--rows 5000000]")
-            val rows = options["rows"]?.toLongOrNull() ?: 5_000_000L
-            val outFile = options["output"]?.let { Paths.get(it) }
-                ?: projectsDir.resolve(project).resolve("flow/sources/sales.csv")
-            SyntheticDataGenerator.generate(outFile, rows)
+            val project = positional.firstOrNull()
+                ?: fail("Usage: flow generate <project-name> [--rows N] [--industry retail|helpdesk|website] [--language en|nl]")
+            val rows = options["rows"]?.let { raw ->
+                raw.toLongOrNull()?.takeIf { it > 0 } ?: fail("Invalid --rows value '$raw'. Must be a positive integer.")
+            } ?: 5_000_000L
+            val industry = try {
+                SyntheticIndustry.parse(options["industry"] ?: "retail")
+            } catch (e: IllegalArgumentException) {
+                fail(e.message ?: "Invalid --industry value.")
+            }
+            val language = try {
+                SyntheticLanguage.parse(options["language"] ?: "en")
+            } catch (e: IllegalArgumentException) {
+                fail(e.message ?: "Invalid --language value.")
+            }
+            val projectDir = projectsDir.resolve(project)
+            val explicitOut = options["output"]?.let { Paths.get(it) }
+            val outFile = explicitOut ?: projectDir.resolve("flow/sources/${industry.defaultCsvName}")
+            if (explicitOut == null) {
+                SyntheticDataGenerator.scaffoldProjectIfMissing(
+                    projectDir = projectDir,
+                    projectName = project,
+                    industry = industry,
+                    language = language,
+                    csvFileName = industry.defaultCsvName
+                )
+            }
+            SyntheticDataGenerator.generate(outFile, rows, industry, language)
         }
         "validate" -> {
             val project = positional.firstOrNull() ?: fail("Usage: flow validate <project-name>")
@@ -253,24 +283,44 @@ private fun printUsage() {
     println(
         """
         FacetDash Flow CLI (Pure JVM + Apache Solr)
+
+        Usage:
+          flow <command> <project> [options]
+
         Commands:
           init <project>                      Create a new swap-ready project (data/, flow/, dashboards/)
           validate <project>                  Validate flow.yaml, source config, transform script, and dashboards
           stats <project>                     Show live Solr core stats (docs, size, segments, dashboards)
           reload <project>                    Safely unload and reload an on-disk project core in Solr
           optimize <project> [--segments N]   Merge Lucene segments for faster analytics (default: 4)
-          generate <project> [--rows N]       Generate synthetic retail CSV (default 5,000,000 rows)
+          bench <project> [--iterations N]    Run faceted analytics latency benchmark suite
+
+          generate <project> [options]        Generate synthetic demo data (+ flow.yaml & dashboard if new)
+            --rows <N>                        Number of rows to generate (default: 5000000)
+            --industry <name>                 Dataset domain: retail | helpdesk | website (default: retail)
+                                                retail   - Orders, SKUs, categories, revenue & margins
+                                                helpdesk - Support tickets, searchable text, resolution & SLA hours
+                                                website  - Sessions, traffic sources, landing pages & conversions
+            --language <code>                 Dataset & dashboard language: en | nl (default: en)
+            --output <path>                   Write CSV to a custom file path (skips project scaffolding)
+
           run <project> [options]             Ingest CSV, JSONL, JDBC, command plugin, or stdin into Solr
             --stdin                           Read JSONL records from standard input (overrides source path)
             --stream                          Near-real-time micro-batch mode (softCommit + Ctrl+C flush)
             --flush-ms <N>                    Streaming flush interval in ms (default: 2000)
             --flush-batch <N>                 Streaming micro-batch size (default: 200)
             --max-events <N>                  Stop streaming after N indexed events (default: unlimited)
-          bench <project> [--iterations N]    Run faceted analytics benchmark suite
 
         Global options:
           --projects-dir <path>               Path to projects/ folder (default: ../projects)
           --solr <url>                        Solr base URL (default: http://localhost:8080/solr)
+          --help, -h                          Show this help text
+
+        Examples:
+          flow generate demo_retail --rows 100000
+          flow generate my_helpdesk --rows 50000 --industry helpdesk --language nl
+          flow generate my_site --rows 100000 --industry website --language en
+          flow run my_helpdesk
         """.trimIndent()
     )
 }
