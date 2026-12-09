@@ -49,9 +49,21 @@ Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live strea
    .\engine\bin\flow.cmd generate demo_retail --rows 100000
    .\engine\bin\flow.cmd run demo_retail
 
-   # Or try Dutch support tickets or website traffic:
+   # Or try Dutch support tickets, website traffic, or multi-fact finance (actuals + monthly budget):
    .\engine\bin\flow.cmd generate demo_helpdesk --industry helpdesk --language nl --rows 50000
    .\engine\bin\flow.cmd run demo_helpdesk
+
+   .\engine\bin\flow.cmd generate demo_finance --industry finance --language en --rows 36000
+   .\engine\bin\flow.cmd run demo_finance
+
+   # Real-time internet stream (Wikimedia live edits via JSONL-over-stdio):
+   .\engine\bin\flow.cmd run demo_wikimedia_live --max-events 100
+
+   # Incremental JDBC SQL sync with high-watermark (zero-install H2 music store):
+   java projects/demo_jdbc_store/flow/sources/StoreDb.java --init
+   .\engine\bin\flow.cmd run demo_jdbc_store
+   java projects/demo_jdbc_store/flow/sources/StoreDb.java --append 250
+   .\engine\bin\flow.cmd run demo_jdbc_store   # ingests strictly the 250 new rows
    ```
    *(On Linux/macOS, use `./engine/bin/flow.sh`.)*
 4. Open **http://localhost:8080/** *(Solr Admin Console is also linked from the top-right `⋮` menu at **http://localhost:8080/solr/**)*.
@@ -286,7 +298,7 @@ curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCom
 | :--- | :--- |
 | `flow init <project>` | Create a new swap-ready project (`data/slot_a`, `flow/`, `dashboards/`, Git-friendly `.gitignore`) |
 | `flow validate <project>` | Validate `flow.yaml`, source files/JDBC/command config, expressions, transform script, and all dashboards |
-| `flow run <project> [flags]` | Ingest CSV, JSONL, JDBC SQL, `command:` plugin, or stdin into Solr (`swap`, `replace`, or `upsert`) |
+| `flow run <project> [flags]` | Ingest CSV, JSONL, JDBC SQL, `command:` plugin, or stdin into Solr (`swap`, `replace`, `replace_fact`, or `upsert`) |
 | `flow reload <project>` | Safely unload and reload an on-disk project core in a running Solr instance without restarting the engine |
 | `flow stats <project>` | Show live Solr doc count, disk size, segment count, and dashboards |
 | `flow optimize <project> [--segments 4]` | Merge Lucene segments to shrink index footprint after a bulk load |
@@ -295,11 +307,12 @@ curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCom
 
 **`flow generate` synthetic dataset flags:**
 - `--rows <N>`: Number of rows to generate *(default: `5000000`)*.
-- `--industry <name>`: `retail` *(default)*, `helpdesk` *(support tickets, searchable subjects/descriptions, resolution & SLA hours)*, or `website` *(sessions, traffic sources, landing pages & conversions)*.
+- `--industry <name>`: `retail` *(default)*, `helpdesk` *(support tickets, searchable subjects/descriptions, resolution & SLA hours)*, `website` *(sessions, traffic sources, landing pages & conversions)*, or `finance` *(multi-fact mixed-grain actuals at daily/team/GL grain + monthly/department/account budget with `hierarchies.yaml` rollups)*.
 - `--language <code>`: Dataset and scaffolded dashboard language: `en` *(default)* or `nl` *(defaults to `EUR`)*.
 - `--output <path>`: Write CSV to a custom path *(skips automatic project scaffolding)*.
 
-**`flow run` streaming & pipe flags:**
+**`flow run` multi-fact, streaming & pipe flags:**
+- `--file <name>`: Run a single flow file inside `flow/` (e.g. `--file budget.yaml` to reload one fact table with `mode: replace_fact`).
 - `--stdin`: Read JSONL records from standard input (reuses the project's `mapping:`, `filter:`, and `transform_script:`).
 - `--stream`: Enable near-real-time micro-batching (`softCommit=true` on flush, graceful final hard commit on `Ctrl+C`; overrides `mode: swap` to `upsert`).
 - `--flush-ms <N>`: Streaming flush interval in milliseconds *(default: `2000`)*.
@@ -313,9 +326,10 @@ curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCom
 <details>
 <summary><strong><code>flow.yaml</code> Expressions, Filters &amp; Compiled Java Transforms</strong></summary>
 
-- **Mapping functions**: `${col}`, `${nested.path.0}` (JSON dot paths & array indices), `${0}` (headerless CSV), `double()`, `long()`, `bool()`, `isoDate(col, 'yyyy-MM-dd')`, `hierarchy(a, b, c)`, `split(col, ';')`, `lower()`, `upper()`, `trim()`, `coalesce(a, 'fallback')`, `concat(...)`, `replace(col, old, new)`, `round(expr, 2)`, `abs(expr)`, and precedence-aware arithmetic (`+ - * /` with parentheses).
+- **Mapping functions**: `${col}`, `${nested.path.0}` (JSON dot paths & array indices), `${0}` (headerless CSV), `double()`, `long()`, `bool()`, `isoDate(col, 'yyyy-MM-dd')`, `truncDate(col, 'month')`, `hierarchy(a, b, c)`, `split(col, ';')`, `lower()`, `upper()`, `trim()`, `coalesce(a, 'fallback')`, `concat(...)`, `replace(col, old, new)`, `round(expr, 2)`, `abs(expr)`, and precedence-aware arithmetic (`+ - * /` with parentheses).
+- **Multi-fact & hierarchy rollups**: Place multiple `flow/*.yaml` files with `fact: <name>` and `mode: replace_fact` plus optional `flow/hierarchies.yaml` (`calendar` and `lookup` definitions) to align mixed-grain facts into one conformed Solr core.
 - **Row filter**: `filter: "long(qty) > 0 && double(price) >= 10"` (supports `&&`, `||`, `==`, `!=`, `>`, `>=`, `<`, `<=`).
-- **Environment variables**: `${env:VAR}` or `${env:VAR:-default}` in `jdbc.url`, `jdbc.user`, `jdbc.password`, `command.exec`, and `command.env`.
+- **Environment & path variables**: `${env:VAR}` or `${env:VAR:-default}` in `jdbc.url`, `jdbc.user`, `jdbc.password`, `command.exec`, and `command.env`; `${flow_dir}` in `jdbc.url` expands to the project's normalized `flow/` directory for portable embedded databases (e.g. H2).
 - **Custom JVM transform hook**: Set `transform_script: "MyTransform.java"` (under `csv:`, `jsonl:`, `jdbc:`, or `command:`) implementing `com.facetdash.flow.RowTransform`. Compiled in-memory by the host JDK 21 `javac` with zero extra dependencies and native JIT speed.
 
 </details>
@@ -324,7 +338,7 @@ curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCom
 <summary><strong>Dashboard YAML Quick Reference (<code>dashboards/*.yaml</code>)</strong></summary>
 
 - **Currency, language & locale**: Set top-level `currency: EUR` (any ISO 4217 code such as `EUR`, `USD`, `GBP`), UI `language: nl` (`en`, `nl`), and optional `locale: nl-NL` in a dashboard YAML, set global defaults in `engine/config.yaml`, or switch language directly in the top-right `⋮` menu. Add new languages by dropping a dictionary file into `ui/js/i18n/`.
-- **`kpis`**: `expr` (`count()`, `sum()`, `avg()`, `min()`, `max()`, `percentile(f, 95)`, `distinct(f)` / `count_distinct(f)` / `hll(f)`, `exact_distinct(f)`) or `derived` (`sum(num_profit) / sum(num_revenue)` — supports `count()`). Formats: `integer`, `number`, `currency`, `currency_full`, `percent`, `date`.
+- **`kpis`**: `expr` (`count()` / `count(1)`, `count(<field>)`, `sum()`, `avg()`, `min()`, `max()`, `percentile(f, 95)`, `distinct(f)` / `count_distinct(f)` / `hll(f)`, `exact_distinct(f)`) or `derived` (`sum(num_profit) / sum(num_revenue)` — supports `count()` and `count(<field>)`). Formats: `integer`, `number`, `currency`, `currency_full`, `percent`, `date`.
 - **`presets`**: Quick-view filter buttons (`{ id, label, q?, filters?, hierFilter?, rangeFilters?, rollup?, sort? }`).
 - **`curation`**: Declarative `synonyms` (`anc: "noise cancelling"`), `default_filters`, `boost_queries`, and `pin_ids`.
 - **`facets`**: `type: terms | hierarchy | range | date_range` *(default: `terms`)*, `multi_select: OR | AND` *(default: `OR`, `AND` for hierarchy)*, `metric`, `metric_format`, `sort_by: metric_desc | count_desc`, `searchable: true`, `limit`.

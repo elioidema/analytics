@@ -53,7 +53,7 @@ test("shipped config.yaml and all sample project dashboards parse cleanly as val
   assert.equal(typeof cfg.port, "number");
   assert.ok(cfg.currency, "config.yaml should declare a default currency");
 
-  for (const projName of ["demo_retail", "demo_helpdesk", "demo_website", "demo_finance"]) {
+  for (const projName of ["demo_retail", "demo_helpdesk", "demo_website", "demo_finance", "demo_wikimedia_live", "demo_jdbc_store"]) {
     const dashDir = path.join(repoRoot, "sample-projects", projName, "dashboards");
     const files = fs.readdirSync(dashDir).filter((f) => /\.ya?ml$/i.test(f));
     assert.ok(files.length >= 1, `Expected at least 1 dashboard in ${projName}`);

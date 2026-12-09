@@ -102,7 +102,7 @@ class FlowCoreUnitTest {
         val report = ProjectValidator.validate("broken", proj)
         assertFalse(report.isValid)
         assertTrue(report.errors.any { it.contains("Missing required folder 'data/'") })
-        assertTrue(report.errors.any { it.contains("Invalid flow mode") })
+        assertTrue(report.errors.any { it.contains("invalid flow mode", ignoreCase = true) })
         assertTrue(report.errors.any { it.contains("missing required unique key field 'id'") })
         assertTrue(report.errors.any { it.contains("jdbc.url is empty") })
         assertTrue(report.errors.any { it.contains("jdbc.query must not be blank") })
