@@ -321,8 +321,14 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 | `flow reload <project>` | Safely unload and reload an on-disk project core in a running Solr instance without restarting the engine |
 | `flow stats <project>` | Show live Solr doc count, disk size, segment count, and dashboards |
 | `flow optimize <project> [--segments 4]` | Merge Lucene segments to shrink index footprint after a bulk load |
-| `flow generate <project> [--rows N]` | Generate a deterministic synthetic retail CSV for testing/benchmarking |
+| `flow generate <project> [flags]` | Generate synthetic demo data (+ `flow.yaml` & localized dashboard if new) |
 | `flow bench <project> [--iterations 25]` | Run faceted analytics latency benchmark (cold, p50, p95, QTime) |
+
+**`flow generate` synthetic dataset flags:**
+- `--rows <N>`: Number of rows to generate *(default: `5000000`)*.
+- `--industry <name>`: `retail` *(default)*, `helpdesk` *(support tickets, searchable subjects/descriptions, resolution & SLA hours)*, or `website` *(sessions, traffic sources, landing pages & conversions)*.
+- `--language <code>`: Dataset and scaffolded dashboard language: `en` *(default)* or `nl` *(defaults to `EUR`)*.
+- `--output <path>`: Write CSV to a custom path *(skips automatic project scaffolding)*.
 
 **`flow run` streaming & pipe flags:**
 - `--stdin`: Read JSONL records from standard input (reuses the project's `mapping:`, `filter:`, and `transform_script:`).
