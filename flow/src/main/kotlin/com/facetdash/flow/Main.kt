@@ -62,15 +62,16 @@ fun main(args: Array<String>) {
         }
         "generate" -> {
             val project = positional.firstOrNull()
-                ?: fail("Usage: flow generate <project-name> [--rows N] [--industry retail|helpdesk|website] [--language en|nl]")
-            val rows = options["rows"]?.let { raw ->
-                raw.toLongOrNull()?.takeIf { it > 0 } ?: fail("Invalid --rows value '$raw'. Must be a positive integer.")
-            } ?: 5_000_000L
+                ?: fail("Usage: flow generate <project-name> [--rows N] [--industry retail|helpdesk|website|finance] [--language en|nl]")
             val industry = try {
                 SyntheticIndustry.parse(options["industry"] ?: "retail")
             } catch (e: IllegalArgumentException) {
                 fail(e.message ?: "Invalid --industry value.")
             }
+            val defaultRows = if (industry == SyntheticIndustry.FINANCE) 36_000L else 5_000_000L
+            val rows = options["rows"]?.let { raw ->
+                raw.toLongOrNull()?.takeIf { it > 0 } ?: fail("Invalid --rows value '$raw'. Must be a positive integer.")
+            } ?: defaultRows
             val language = try {
                 SyntheticLanguage.parse(options["language"] ?: "en")
             } catch (e: IllegalArgumentException) {

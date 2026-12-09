@@ -1,0 +1,30 @@
+hierarchies:
+  # Automatic calendar rollup: dt_day -> dt_month -> dim_quarter -> dim_year + hier_period
+  period:
+    type: calendar
+    levels:
+      - { field: dim_year,    grain: year }
+      - { field: dim_quarter, grain: quarter }
+      - { field: dt_month,    grain: month }
+      - { field: dt_day,      grain: day }
+    path_field: hier_period
+
+  # Organization hierarchy: dim_team (actuals) -> dim_department (budget) -> dim_division
+  org:
+    type: lookup
+    file: "sources/org_hierarchy.csv"
+    levels:
+      - { field: dim_division,   column: division }
+      - { field: dim_department, column: department }
+      - { field: dim_team,       column: team }
+    path_field: hier_org
+
+  # Chart of accounts: dim_gl_code (actuals) -> dim_account (budget) -> dim_account_group
+  account:
+    type: lookup
+    file: "sources/account_hierarchy.csv"
+    levels:
+      - { field: dim_account_group, column: account_group }
+      - { field: dim_account,       column: account }
+      - { field: dim_gl_code,       column: gl_code }
+    path_field: hier_account

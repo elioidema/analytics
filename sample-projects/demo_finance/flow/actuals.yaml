@@ -1,0 +1,19 @@
+fact: actuals
+mode: replace_fact
+batch_size: 5000
+threads: 6
+csv:
+  file: "sources/actuals.csv"
+  delimiter: ","
+  has_header: true
+  charset: "UTF-8"
+mapping:
+  id: "${tx_id}"
+  dt_day: "isoDate(posting_date, 'yyyy-MM-dd')"
+  dim_team: "${team}"
+  dim_gl_code: "${gl_code}"
+  dim_entity: "${entity}"
+  dim_vendor: "${vendor}"
+  dim_cost_type: "${cost_type}"
+  txt_description: "${description}"
+  num_actual: "double(amount)"

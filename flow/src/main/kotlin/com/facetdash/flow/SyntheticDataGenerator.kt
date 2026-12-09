@@ -10,7 +10,8 @@ import java.util.SplittableRandom
 enum class SyntheticIndustry(val cliName: String, val defaultCsvName: String) {
     RETAIL("retail", "sales.csv"),
     HELPDESK("helpdesk", "tickets.csv"),
-    WEBSITE("website", "traffic.csv");
+    WEBSITE("website", "traffic.csv"),
+    FINANCE("finance", "actuals.csv");
 
     companion object {
         fun parse(raw: String): SyntheticIndustry =
@@ -117,8 +118,8 @@ object SyntheticDataGenerator {
     )
 
     private val retailRegionsNl = arrayOf(
-        "Nederland", "België", "Duitsland", "Frankrijk",
-        "Scandinavië", "Verenigd Koninkrijk", "Zuid-Europa", "Overig"
+        "Nederland", "BelgiÃ«", "Duitsland", "Frankrijk",
+        "ScandinaviÃ«", "Verenigd Koninkrijk", "Zuid-Europa", "Overig"
     )
 
     private val retailChannelsEn = arrayOf("Online", "Retail Store", "Marketplace", "B2B Direct")
@@ -407,7 +408,7 @@ object SyntheticDataGenerator {
         "France", "Canada", "Belgium", "Sweden", "Australia", "India"
     )
     private val websiteCountriesNl = arrayOf(
-        "Nederland", "België", "Duitsland", "Verenigd Koninkrijk",
+        "Nederland", "BelgiÃ«", "Duitsland", "Verenigd Koninkrijk",
         "Frankrijk", "Verenigde Staten", "Zweden", "Zwitserland", "Spanje", "Overig"
     )
     private val websiteDevicesEn = arrayOf("Desktop", "Mobile", "Tablet")
@@ -436,6 +437,7 @@ object SyntheticDataGenerator {
             SyntheticIndustry.RETAIL -> generateRetail(outputCsv, rows, language, seed, startNs)
             SyntheticIndustry.HELPDESK -> generateHelpdesk(outputCsv, rows, language, seed, startNs)
             SyntheticIndustry.WEBSITE -> generateWebsite(outputCsv, rows, language, seed, startNs)
+            SyntheticIndustry.FINANCE -> generateFinance(outputCsv, rows, language, seed, startNs)
         }
 
         val elapsed = (System.nanoTime() - startNs) / 1_000_000_000.0
@@ -475,10 +477,28 @@ object SyntheticDataGenerator {
             )
         }
 
-        val flowYaml = flowDir.resolve("flow.yaml")
-        if (!Files.exists(flowYaml)) {
-            Files.writeString(flowYaml, buildFlowYaml(industry, csvFileName), StandardCharsets.UTF_8)
-            println("   Created flow config: $flowYaml")
+        if (industry == SyntheticIndustry.FINANCE) {
+            val hierYaml = flowDir.resolve("hierarchies.yaml")
+            if (!Files.exists(hierYaml)) {
+                Files.writeString(hierYaml, buildFinanceHierarchiesYaml(), StandardCharsets.UTF_8)
+                println("   Created hierarchies: $hierYaml")
+            }
+            val actualsYaml = flowDir.resolve("actuals.yaml")
+            if (!Files.exists(actualsYaml)) {
+                Files.writeString(actualsYaml, buildFinanceActualsFlowYaml(csvFileName), StandardCharsets.UTF_8)
+                println("   Created flow config: $actualsYaml")
+            }
+            val budgetYaml = flowDir.resolve("budget.yaml")
+            if (!Files.exists(budgetYaml)) {
+                Files.writeString(budgetYaml, buildFinanceBudgetFlowYaml(), StandardCharsets.UTF_8)
+                println("   Created flow config: $budgetYaml")
+            }
+        } else {
+            val flowYaml = flowDir.resolve("flow.yaml")
+            if (!Files.exists(flowYaml)) {
+                Files.writeString(flowYaml, buildFlowYaml(industry, csvFileName), StandardCharsets.UTF_8)
+                println("   Created flow config: $flowYaml")
+            }
         }
 
         val existingDashboards = Files.list(dashDir).use { s ->
@@ -490,6 +510,7 @@ object SyntheticDataGenerator {
                     SyntheticIndustry.RETAIL -> "sales_explorer.yaml"
                     SyntheticIndustry.HELPDESK -> "helpdesk_explorer.yaml"
                     SyntheticIndustry.WEBSITE -> "website_traffic.yaml"
+                    SyntheticIndustry.FINANCE -> "actuals_vs_budget.yaml"
                 }
             )
             Files.writeString(dashFile, buildDashboardYaml(industry, language), StandardCharsets.UTF_8)
@@ -571,7 +592,6 @@ object SyntheticDataGenerator {
             }
         }
     }
-
     private fun generateHelpdesk(
         outputCsv: Path,
         rows: Long,
@@ -669,7 +689,6 @@ object SyntheticDataGenerator {
             }
         }
     }
-
     private fun generateWebsite(
         outputCsv: Path,
         rows: Long,
@@ -750,6 +769,331 @@ object SyntheticDataGenerator {
             }
         }
     }
+
+    private data class FinanceOrgSpec(val division: String, val department: String, val team: String, val owner: String)
+    private data class FinanceAccountSpec(
+        val group: String,
+        val account: String,
+        val glCode: String,
+        val vendors: Array<String>,
+        val memos: Array<String>,
+        val baseAmount: Double
+    )
+
+    private fun generateFinance(
+        actualsCsv: Path,
+        rows: Long,
+        language: SyntheticLanguage,
+        seed: Long,
+        startNs: Long
+    ) {
+        val isNl = language == SyntheticLanguage.NL
+        val sourcesDir = actualsCsv.parent
+        Files.createDirectories(sourcesDir)
+
+        val orgSpecs = if (isNl) arrayOf(
+            FinanceOrgSpec("Technologie", "Engineering", "Platform", "Hoofd Engineering"),
+            FinanceOrgSpec("Technologie", "Engineering", "Data & Zoeken", "Hoofd Engineering"),
+            FinanceOrgSpec("Technologie", "Engineering", "Frontend", "Hoofd Engineering"),
+            FinanceOrgSpec("Commercie", "Verkoop", "Enterprise Verkoop", "Hoofd Verkoop"),
+            FinanceOrgSpec("Commercie", "Verkoop", "Mid-Market Verkoop", "Hoofd Verkoop"),
+            FinanceOrgSpec("Commercie", "Marketing", "Performance Marketing", "Hoofd Marketing"),
+            FinanceOrgSpec("Commercie", "Marketing", "Merk & Content", "Hoofd Marketing"),
+            FinanceOrgSpec("Operatie", "Operatie", "Klantsucces", "Hoofd Operatie"),
+            FinanceOrgSpec("Operatie", "Operatie", "Financien & HR", "CFO")
+        ) else arrayOf(
+            FinanceOrgSpec("Technology", "Engineering", "Platform", "VP Engineering"),
+            FinanceOrgSpec("Technology", "Engineering", "Data & Search", "VP Engineering"),
+            FinanceOrgSpec("Technology", "Engineering", "Frontend", "VP Engineering"),
+            FinanceOrgSpec("Commercial", "Sales", "Enterprise Sales", "VP Sales"),
+            FinanceOrgSpec("Commercial", "Sales", "Mid-Market Sales", "VP Sales"),
+            FinanceOrgSpec("Commercial", "Marketing", "Performance Marketing", "VP Marketing"),
+            FinanceOrgSpec("Commercial", "Marketing", "Brand & Content", "VP Marketing"),
+            FinanceOrgSpec("Operations", "Operations", "Customer Success", "VP Operations"),
+            FinanceOrgSpec("Operations", "Operations", "Finance & People", "CFO")
+        )
+
+        val accountSpecs = if (isNl) arrayOf(
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Cloud & Infra", "6100 AWS Compute",
+                arrayOf("AWS", "Cloudflare"),
+                arrayOf("AWS productiecluster maandfactuur", "EC2 en RDS productiecapaciteit", "Cloudflare Enterprise CDN en WAF"),
+                850.0
+            ),
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Cloud & Infra", "6110 Observability",
+                arrayOf("Datadog", "Sentry", "Grafana Labs"),
+                arrayOf("Datadog APM en logretentie", "Sentry foutmonitoring licentie", "Grafana Cloud metingen"),
+                420.0
+            ),
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Software & SaaS", "6200 Ontwikkeltools",
+                arrayOf("GitHub", "JetBrains", "Linear"),
+                arrayOf("GitHub Enterprise seat-verlenging", "JetBrains All Products Pack", "Linear teamlicenties"),
+                310.0
+            ),
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Software & SaaS", "6210 CRM & Kantoor",
+                arrayOf("HubSpot", "Slack", "Notion"),
+                arrayOf("HubSpot CRM abonnement kwartaal", "Slack Business+ werkruimte", "Notion kennisbank licentie"),
+                460.0
+            ),
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Marketingcampagnes", "6300 Betaald Zoeken",
+                arrayOf("Google Ads", "LinkedIn Ads"),
+                arrayOf("Google Ads zoekcampagne B2B", "LinkedIn gesponsorde campagne"),
+                680.0
+            ),
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Marketingcampagnes", "6310 Evenementen",
+                arrayOf("RAI Amsterdam", "Eventbrite", "Studio Noord"),
+                arrayOf("Beursstand Data Expo Utrecht", "Klantdag catering en locatie", "Productvideo en ontwerp"),
+                740.0
+            ),
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Personeel & Extern", "6400 Salaris & Bonus",
+                arrayOf("Salarisadministratie", "Deel"),
+                arrayOf("Maandelijkse loonrun team", "Kwartaalbonus en pensioenafdracht"),
+                2100.0
+            ),
+            FinanceAccountSpec(
+                "Bedrijfskosten", "Personeel & Extern", "6410 Externe Inhuur",
+                arrayOf("TechConsult BV", "UX Studio NL", "AuditPartners"),
+                arrayOf("Externe architectuurbegeleiding", "UX-onderzoek en ontwerp", "Financiele controle en advies"),
+                1150.0
+            )
+        ) else arrayOf(
+            FinanceAccountSpec(
+                "Operating Expenses", "Cloud & Infra", "6100 AWS Compute",
+                arrayOf("AWS", "Cloudflare"),
+                arrayOf("AWS production Kubernetes cluster", "EC2 and RDS production compute", "Cloudflare Enterprise CDN and WAF"),
+                850.0
+            ),
+            FinanceAccountSpec(
+                "Operating Expenses", "Cloud & Infra", "6110 Observability",
+                arrayOf("Datadog", "Sentry", "Grafana Labs"),
+                arrayOf("Datadog APM and log retention", "Sentry error tracking seats", "Grafana Cloud metrics tier"),
+                420.0
+            ),
+            FinanceAccountSpec(
+                "Operating Expenses", "Software & SaaS", "6200 Developer Tools",
+                arrayOf("GitHub", "JetBrains", "Linear"),
+                arrayOf("GitHub Enterprise seat renewal", "JetBrains All Products Pack", "Linear workspace seats"),
+                310.0
+            ),
+            FinanceAccountSpec(
+                "Operating Expenses", "Software & SaaS", "6210 CRM & Workplace",
+                arrayOf("HubSpot", "Slack", "Notion"),
+                arrayOf("HubSpot CRM quarterly license", "Slack Business+ workspace", "Notion enterprise knowledge base"),
+                460.0
+            ),
+            FinanceAccountSpec(
+                "Operating Expenses", "Marketing Spend", "6300 Paid Acquisition",
+                arrayOf("Google Ads", "LinkedIn Ads"),
+                arrayOf("Google Ads B2B search campaign", "LinkedIn sponsored demand gen"),
+                680.0
+            ),
+            FinanceAccountSpec(
+                "Operating Expenses", "Marketing Spend", "6310 Events & Brand",
+                arrayOf("ExpoCenter", "Eventbrite", "Studio North"),
+                arrayOf("Trade show booth sponsorship", "Customer summit venue and catering", "Brand design and product video"),
+                740.0
+            ),
+            FinanceAccountSpec(
+                "Operating Expenses", "Payroll & Contractors", "6400 Salaries & Benefits",
+                arrayOf("Payroll Run", "Deel"),
+                arrayOf("Monthly engineering and GTM payroll", "Quarterly bonus and benefits accrual"),
+                2100.0
+            ),
+            FinanceAccountSpec(
+                "Operating Expenses", "Payroll & Contractors", "6410 External Advisory",
+                arrayOf("TechConsult LLC", "UX Studio", "AuditPartners"),
+                arrayOf("External architecture consulting", "UX research and design sprint", "Annual tax and audit advisory"),
+                1150.0
+            )
+        )
+
+        val entities = arrayOf("EU BV", "US Inc")
+        val costTypes = if (isNl) arrayOf("Factuur", "Contract", "Salaris") else arrayOf("Invoice", "Contract", "Payroll")
+
+        // 1. Write lookup hierarchy CSVs (org_hierarchy.csv & account_hierarchy.csv)
+        val orgHierCsv = sourcesDir.resolve("org_hierarchy.csv")
+        Files.newBufferedWriter(orgHierCsv, StandardCharsets.UTF_8).use { w ->
+            w.write("division,department,team\n")
+            for (o in orgSpecs) {
+                w.write("${o.division},${o.department},${o.team}\n")
+            }
+        }
+        val acctHierCsv = sourcesDir.resolve("account_hierarchy.csv")
+        Files.newBufferedWriter(acctHierCsv, StandardCharsets.UTF_8).use { w ->
+            w.write("account_group,account,gl_code\n")
+            for (a in accountSpecs) {
+                w.write("${a.group},${a.account},${a.glCode}\n")
+            }
+        }
+
+        // 2. Write actuals.csv at leaf grain (posting_date = day, team, gl_code â€” NO month/department/account!)
+        val rng = SplittableRandom(seed)
+        val baseDate = LocalDate.of(2025, 1, 1)
+        val dateStrings = Array(730) { baseDate.plusDays(it.toLong()).toString() }
+        val monthStrings = Array(730) { dateStrings[it].substring(0, 7) }
+
+        val actualSums = LinkedHashMap<String, Double>()
+        val deptOwner = LinkedHashMap<String, String>()
+        for (o in orgSpecs) deptOwner.putIfAbsent(o.department, o.owner)
+
+        val sb = StringBuilder(256)
+        Files.newBufferedWriter(actualsCsv, StandardCharsets.UTF_8).buffered(1024 * 1024).use { writer ->
+            writer.write("tx_id,posting_date,team,gl_code,entity,vendor,cost_type,description,amount\n")
+            for (i in 1L..rows) {
+                val dayIdx = rng.nextInt(dateStrings.size)
+                val dateStr = dateStrings[dayIdx]
+                val monthStr = monthStrings[dayIdx]
+                val org = orgSpecs[rng.nextInt(orgSpecs.size)]
+                val acct = accountSpecs[rng.nextInt(accountSpecs.size)]
+                val entity = entities[if (rng.nextInt(100) < 62) 0 else 1]
+                val vendor = acct.vendors[rng.nextInt(acct.vendors.size)]
+                val costType = if (acct.glCode.startsWith("6400")) costTypes[2] else costTypes[rng.nextInt(2)]
+                val memo = "${acct.memos[rng.nextInt(acct.memos.size)]} (#${1000 + (i % 9000)})"
+                val seasonMult = if (monthStr >= "2026-07") 1.08 else 1.0
+                val amount = kotlin.math.round(acct.baseAmount * seasonMult * (0.45 + rng.nextDouble() * 1.15) * 100.0) / 100.0
+
+                val bucketKey = "$monthStr|${org.department}|$entity|${acct.account}"
+                actualSums[bucketKey] = (actualSums[bucketKey] ?: 0.0) + amount
+
+                sb.setLength(0)
+                sb.append("TX-").append(i).append(',')
+                sb.append(dateStr).append(',')
+                appendCsv(sb, org.team).append(',')
+                appendCsv(sb, acct.glCode).append(',')
+                appendCsv(sb, entity).append(',')
+                appendCsv(sb, vendor).append(',')
+                appendCsv(sb, costType).append(',')
+                appendCsv(sb, memo).append(',')
+                sb.append(String.format(Locale.US, "%.2f", amount)).append('\n')
+                writer.write(sb.toString())
+
+                logProgress(i, startNs)
+            }
+        }
+
+        // 3. Write budget.csv at coarse monthly grain (month, department, account â€” NO day/team/gl_code!)
+        val budgetCsv = sourcesDir.resolve("budget.csv")
+        var budgetCount = 0L
+        Files.newBufferedWriter(budgetCsv, StandardCharsets.UTF_8).use { writer ->
+            writer.write("budget_id,month,department,account,entity,budget_version,owner,budget_amount\n")
+            for ((key, actualTotal) in actualSums.entries.sortedBy { it.key }) {
+                val parts = key.split('|')
+                val monthStr = parts[0]
+                val dept = parts[1]
+                val entity = parts[2]
+                val account = parts[3]
+                val version = when {
+                    monthStr < "2026-01" -> if (isNl) "Jaarplan 2025" else "FY25 Final"
+                    monthStr < "2026-07" -> if (isNl) "Plan 2026 H1" else "FY26 H1 Plan"
+                    else -> if (isNl) "Prognose 2026 H2" else "FY26 H2 Forecast"
+                }
+                val owner = deptOwner[dept] ?: "CFO"
+                val varianceFactor = 0.90 + rng.nextDouble() * 0.22
+                val budgetAmount = kotlin.math.round((actualTotal * varianceFactor) / 100.0) * 100.0
+                budgetCount++
+
+                sb.setLength(0)
+                sb.append("BUD-").append(budgetCount).append(',')
+                sb.append(monthStr).append(',')
+                appendCsv(sb, dept).append(',')
+                appendCsv(sb, account).append(',')
+                appendCsv(sb, entity).append(',')
+                appendCsv(sb, version).append(',')
+                appendCsv(sb, owner).append(',')
+                sb.append(String.format(Locale.US, "%.2f", budgetAmount)).append('\n')
+                writer.write(sb.toString())
+            }
+        }
+        println(
+            String.format(
+                Locale.US,
+                "   Generated %,d monthly budget rows -> %s (+ org_hierarchy.csv, account_hierarchy.csv)",
+                budgetCount, budgetCsv
+            )
+        )
+    }
+
+    internal fun buildFinanceHierarchiesYaml(): String = """
+        hierarchies:
+          # Automatic calendar rollup: dt_day -> dt_month -> dim_quarter -> dim_year + hier_period
+          period:
+            type: calendar
+            levels:
+              - { field: dim_year,    grain: year }
+              - { field: dim_quarter, grain: quarter }
+              - { field: dt_month,    grain: month }
+              - { field: dt_day,      grain: day }
+            path_field: hier_period
+
+          # Organization hierarchy: dim_team (actuals) -> dim_department (budget) -> dim_division
+          org:
+            type: lookup
+            file: "sources/org_hierarchy.csv"
+            levels:
+              - { field: dim_division,   column: division }
+              - { field: dim_department, column: department }
+              - { field: dim_team,       column: team }
+            path_field: hier_org
+
+          # Chart of accounts: dim_gl_code (actuals) -> dim_account (budget) -> dim_account_group
+          account:
+            type: lookup
+            file: "sources/account_hierarchy.csv"
+            levels:
+              - { field: dim_account_group, column: account_group }
+              - { field: dim_account,       column: account }
+              - { field: dim_gl_code,       column: gl_code }
+            path_field: hier_account
+    """.trimIndent() + "\n"
+
+    internal fun buildFinanceActualsFlowYaml(csvFileName: String = "actuals.csv"): String = """
+        fact: actuals
+        mode: replace_fact
+        batch_size: 5000
+        threads: 6
+        csv:
+          file: "sources/$csvFileName"
+          delimiter: ","
+          has_header: true
+          charset: "UTF-8"
+        mapping:
+          id: "${'$'}{tx_id}"
+          dt_day: "isoDate(posting_date, 'yyyy-MM-dd')"
+          dim_team: "${'$'}{team}"
+          dim_gl_code: "${'$'}{gl_code}"
+          dim_entity: "${'$'}{entity}"
+          dim_vendor: "${'$'}{vendor}"
+          dim_cost_type: "${'$'}{cost_type}"
+          txt_description: "${'$'}{description}"
+          num_actual: "double(amount)"
+    """.trimIndent() + "\n"
+
+    internal fun buildFinanceBudgetFlowYaml(): String = """
+        fact: budget
+        mode: replace_fact
+        batch_size: 5000
+        threads: 4
+        csv:
+          file: "sources/budget.csv"
+          delimiter: ","
+          has_header: true
+          charset: "UTF-8"
+        mapping:
+          id: "${'$'}{budget_id}"
+          dt_month: "isoDate(month, 'yyyy-MM')"
+          dim_department: "${'$'}{department}"
+          dim_account: "${'$'}{account}"
+          dim_entity: "${'$'}{entity}"
+          dim_budget_version: "${'$'}{budget_version}"
+          dim_owner: "${'$'}{owner}"
+          num_budget: "double(budget_amount)"
+    """.trimIndent() + "\n"
 
     private fun appendCsv(sb: StringBuilder, value: String): StringBuilder {
         if (value.indexOf(',') >= 0 || value.indexOf('"') >= 0 || value.indexOf('\n') >= 0) {
@@ -852,6 +1196,8 @@ object SyntheticDataGenerator {
               num_revenue: "double(revenue)"
               dt_visit_date: "isoDate(visit_date, 'yyyy-MM-dd')"
         """.trimIndent() + "\n"
+
+        SyntheticIndustry.FINANCE -> buildFinanceActualsFlowYaml(csvFileName)
     }
 
     private fun buildDashboardYaml(industry: SyntheticIndustry, language: SyntheticLanguage): String {
@@ -902,7 +1248,7 @@ object SyntheticDataGenerator {
                       - { id: revenue, expr: "sum(num_revenue)", label: "Omzet", format: currency }
                 pivots:
                   - id: region_x_channel
-                    title: Regio × Kanaal
+                    title: Regio Ã— Kanaal
                     rows: { field: dim_region, label: "Regio", limit: 8 }
                     cols: { field: dim_channel, label: "Kanaal", limit: 4 }
                     metrics:
@@ -962,7 +1308,7 @@ object SyntheticDataGenerator {
                       - { id: revenue, expr: "sum(num_revenue)", label: "Revenue", format: currency }
                 pivots:
                   - id: region_x_channel
-                    title: Region × Channel
+                    title: Region Ã— Channel
                     rows: { field: dim_region, label: "Region", limit: 8 }
                     cols: { field: dim_channel, label: "Channel", limit: 4 }
                     metrics:
@@ -1041,7 +1387,7 @@ object SyntheticDataGenerator {
                       - { id: tickets, label: "Tickets", expr: "count()", format: integer }
                 pivots:
                   - id: team_x_priority
-                    title: Team × Prioriteit
+                    title: Team Ã— Prioriteit
                     rows: { field: dim_team, label: "Team", limit: 8 }
                     cols: { field: dim_priority, label: "Prioriteit", limit: 4 }
                     metrics:
@@ -1119,7 +1465,7 @@ object SyntheticDataGenerator {
                       - { id: tickets, label: "Tickets", expr: "count()", format: integer }
                 pivots:
                   - id: team_x_priority
-                    title: Team × Priority
+                    title: Team Ã— Priority
                     rows: { field: dim_team, label: "Team", limit: 8 }
                     cols: { field: dim_priority, label: "Priority", limit: 4 }
                     metrics:
@@ -1194,7 +1540,7 @@ object SyntheticDataGenerator {
                       - { id: sessions, label: "Sessies", expr: "count()", format: integer }
                 pivots:
                   - id: source_x_device
-                    title: Kanaalgroep × Apparaat
+                    title: Kanaalgroep Ã— Apparaat
                     rows: { field: dim_source_group, label: "Kanaalgroep", limit: 8 }
                     cols: { field: dim_device, label: "Apparaat", limit: 4 }
                     metrics:
@@ -1268,7 +1614,7 @@ object SyntheticDataGenerator {
                       - { id: sessions, label: "Sessions", expr: "count()", format: integer }
                 pivots:
                   - id: source_x_device
-                    title: Source Group × Device
+                    title: Source Group Ã— Device
                     rows: { field: dim_source_group, label: "Source Group", limit: 8 }
                     cols: { field: dim_device, label: "Device", limit: 4 }
                     metrics:
@@ -1288,6 +1634,138 @@ object SyntheticDataGenerator {
                     - { field: int_pageviews,    label: "Pageviews",    format: integer }
                     - { field: num_duration_sec, label: "Duration (s)", format: number }
                     - { field: dt_visit_date,    label: "Date",         format: date }
+            """.trimIndent() + "\n"
+
+            SyntheticIndustry.FINANCE -> if (nl) """
+                id: actuals_vs_budget
+                title: Realisatie vs. Budget (Financien)
+                description: Vergelijk dagelijkse boekingen op team- en grootboekniveau met maandbudgetten op afdelingsniveau
+                language: $langCode
+                currency: EUR
+                default_search:
+                  fields: ["txt_description^3", "_text_"]
+                  placeholder:
+                    en: "Search invoices, vendors, or teams (e.g. AWS, Datadog, HubSpot)..."
+                    nl: "Zoek facturen, leveranciers of teams (bijv. AWS, Datadog, HubSpot)..."
+                kpis:
+                  - { id: actuals,      label: "Realisatie",     expr: "sum(num_actual)", format: currency }
+                  - { id: budget,       label: "Budget",         expr: "sum(num_budget)", format: currency }
+                  - { id: variance,     label: "Afwijking",      derived: "sum(num_actual) - sum(num_budget)", format: currency }
+                  - { id: utilization,  label: "Benutting",      derived: "sum(num_actual) / sum(num_budget)", format: percent }
+                  - { id: tx_count,     label: "Boekingen",      expr: "count(num_actual)", format: integer }
+                  - { id: budget_lines, label: "Budgetregels",   expr: "count(num_budget)", format: integer }
+                facets:
+                  - { field: dim_fact_type,      label: "Databron",        limit: 5 }
+                  - { field: hier_period,        label: "Periode",         type: hierarchy, limit: 24, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: hier_org,           label: "Organisatie",     type: hierarchy, limit: 20, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: hier_account,       label: "Grootboek",       type: hierarchy, limit: 20, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: dim_entity,         label: "Entiteit",        limit: 6, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: dim_vendor,         label: "Leverancier",     limit: 12, searchable: true, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: dim_budget_version, label: "Budgetversie",    limit: 6, metric: "sum(num_budget)", sort_by: metric_desc }
+                  - { field: dt_day,             label: "Boekingsdatum",   type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+6MONTHS", metric: "sum(num_actual)" }
+                charts:
+                  - id: monthly_actuals_vs_budget
+                    title: Maandelijkse realisatie vs. budget
+                    type: bar
+                    facet: { field: dt_month, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+                    metrics:
+                      - { id: actuals, label: "Realisatie", expr: "sum(num_actual)", format: currency }
+                      - { id: budget,  label: "Budget",     expr: "sum(num_budget)", format: currency }
+                  - id: dept_actuals_vs_budget
+                    title: Realisatie vs. budget per afdeling
+                    type: bar
+                    facet: { field: dim_department, type: terms, limit: 10, sort_by: "actuals desc" }
+                    metrics:
+                      - { id: actuals, label: "Realisatie", expr: "sum(num_actual)", format: currency }
+                      - { id: budget,  label: "Budget",     expr: "sum(num_budget)", format: currency }
+                pivots:
+                  - id: dept_x_entity
+                    title: Afdeling Ã— Entiteit
+                    rows: { field: dim_department, label: "Afdeling", limit: 10 }
+                    cols: { field: dim_entity, label: "Entiteit", limit: 6 }
+                    metrics:
+                      - { id: actuals,  label: "Realisatie", expr: "sum(num_actual)",   format: currency }
+                      - { id: budget,   label: "Budget",     expr: "sum(num_budget)",   format: currency }
+                      - { id: tx_count, label: "Boekingen",  expr: "count(num_actual)", format: integer }
+                records_table:
+                  page_size: 25
+                  default_sort: "dt_month desc"
+                  columns:
+                    - { field: dim_fact_type,      label: "Bron" }
+                    - { field: dt_month,           label: "Maand",        format: date }
+                    - { field: dt_day,             label: "Dag",          format: date }
+                    - { field: dim_department,     label: "Afdeling" }
+                    - { field: dim_team,           label: "Team" }
+                    - { field: dim_account,        label: "Rekening" }
+                    - { field: dim_vendor,         label: "Leverancier" }
+                    - { field: txt_description,    label: "Omschrijving" }
+                    - { field: num_actual,         label: "Realisatie",   format: currency }
+                    - { field: num_budget,         label: "Budget",       format: currency }
+            """.trimIndent() + "\n" else """
+                id: actuals_vs_budget
+                title: Financial Actuals vs. Monthly Budget
+                description: Compare daily team & GL ledger actuals against monthly department budgets
+                language: $langCode
+                currency: EUR
+                default_search:
+                  fields: ["txt_description^3", "_text_"]
+                  placeholder:
+                    en: "Search invoices, vendors, or teams (e.g. AWS, Datadog, HubSpot)..."
+                    nl: "Zoek facturen, leveranciers of teams (bijv. AWS, Datadog, HubSpot)..."
+                kpis:
+                  - { id: actuals,      label: "Actuals",      expr: "sum(num_actual)", format: currency }
+                  - { id: budget,       label: "Budget",       expr: "sum(num_budget)", format: currency }
+                  - { id: variance,     label: "Variance",     derived: "sum(num_actual) - sum(num_budget)", format: currency }
+                  - { id: utilization,  label: "Utilization",  derived: "sum(num_actual) / sum(num_budget)", format: percent }
+                  - { id: tx_count,     label: "Transactions", expr: "count(num_actual)", format: integer }
+                  - { id: budget_lines, label: "Budget Lines", expr: "count(num_budget)", format: integer }
+                facets:
+                  - { field: dim_fact_type,      label: "Fact Source",    limit: 5 }
+                  - { field: hier_period,        label: "Period",         type: hierarchy, limit: 24, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: hier_org,           label: "Organization",   type: hierarchy, limit: 20, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: hier_account,       label: "Account",        type: hierarchy, limit: 20, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: dim_entity,         label: "Entity",         limit: 6, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: dim_vendor,         label: "Vendor",         limit: 12, searchable: true, metric: "sum(num_actual)", sort_by: metric_desc }
+                  - { field: dim_budget_version, label: "Budget Version", limit: 6, metric: "sum(num_budget)", sort_by: metric_desc }
+                  - { field: dt_day,             label: "Posting Day",    type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+6MONTHS", metric: "sum(num_actual)" }
+                charts:
+                  - id: monthly_actuals_vs_budget
+                    title: Monthly Actuals vs. Budget
+                    type: bar
+                    facet: { field: dt_month, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+                    metrics:
+                      - { id: actuals, label: "Actuals", expr: "sum(num_actual)", format: currency }
+                      - { id: budget,  label: "Budget",  expr: "sum(num_budget)", format: currency }
+                  - id: dept_actuals_vs_budget
+                    title: Actuals vs. Budget by Department
+                    type: bar
+                    facet: { field: dim_department, type: terms, limit: 10, sort_by: "actuals desc" }
+                    metrics:
+                      - { id: actuals, label: "Actuals", expr: "sum(num_actual)", format: currency }
+                      - { id: budget,  label: "Budget",  expr: "sum(num_budget)", format: currency }
+                pivots:
+                  - id: dept_x_entity
+                    title: Department Ã— Entity
+                    rows: { field: dim_department, label: "Department", limit: 10 }
+                    cols: { field: dim_entity, label: "Entity", limit: 6 }
+                    metrics:
+                      - { id: actuals,  label: "Actuals",      expr: "sum(num_actual)",   format: currency }
+                      - { id: budget,   label: "Budget",       expr: "sum(num_budget)",   format: currency }
+                      - { id: tx_count, label: "Transactions", expr: "count(num_actual)", format: integer }
+                records_table:
+                  page_size: 25
+                  default_sort: "dt_month desc"
+                  columns:
+                    - { field: dim_fact_type,      label: "Source" }
+                    - { field: dt_month,           label: "Month",       format: date }
+                    - { field: dt_day,             label: "Day",         format: date }
+                    - { field: dim_department,     label: "Department" }
+                    - { field: dim_team,           label: "Team" }
+                    - { field: dim_account,        label: "Account" }
+                    - { field: dim_vendor,         label: "Vendor" }
+                    - { field: txt_description,    label: "Description" }
+                    - { field: num_actual,         label: "Actual",      format: currency }
+                    - { field: num_budget,         label: "Budget",      format: currency }
             """.trimIndent() + "\n"
         }
     }
