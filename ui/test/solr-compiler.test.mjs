@@ -243,4 +243,29 @@ test("buildSearchQuery adds partial-word prefix matching for words with length >
   assert.equal(buildSearchQuery("dim_brand:Sony postgr*"), "dim_brand:Sony postgr*");
   // Synonyms still expand properly
   assert.equal(buildSearchQuery("anc", { anc: "noise cancelling" }), '("anc" OR "noise cancelling")');
+  // Boundary length: 3 chars stays exact, 4 chars expands; accented words supported
+  assert.equal(buildSearchQuery("pos"), "pos");
+  assert.equal(buildSearchQuery("post"), "(post^2 OR post*)");
+  assert.equal(buildSearchQuery("geïndex"), "(geïndex^2 OR geïndex*)");
+});
+
+test("compileSolrQuery and buildCsvExportParams apply schema txt_* qf and partial-word expansion consistently", () => {
+  const schemaFields = [
+    { name: "txt_title", group: "text" },
+    { name: "txt_notes", group: "text" },
+    { name: "num_revenue", group: "num" },
+    { name: "dt_order_date", group: "date" },
+  ];
+  const state = createInitialState(sampleDashboard, { q: "postgr" });
+  const { solrPayload } = compileSolrQuery(sampleDashboard, state, schemaFields);
+
+  assert.equal(solrPayload.query, "(postgr^2 OR postgr*)");
+  assert.ok(solrPayload.params.qf.includes("txt_title^3"));
+  assert.ok(solrPayload.params.qf.includes("txt_notes"));
+  assert.ok(!solrPayload.params.qf.includes("num_revenue"));
+  assert.ok(!solrPayload.params.qf.includes("dt_order_date"));
+
+  const csvParams = buildCsvExportParams(sampleDashboard, state, 100, schemaFields);
+  assert.equal(csvParams.get("q"), "(postgr^2 OR postgr*)");
+  assert.equal(csvParams.get("qf"), solrPayload.params.qf);
 });
