@@ -74,3 +74,18 @@ export function createTranslator(lang = "en") {
     return str;
   };
 }
+
+/**
+ * Resolves a YAML text field that may be either a plain string or a per-language map
+ * (e.g. { en: "Roll up by SKU", nl: "Groeperen op product" }).
+ */
+export function localizeText(value, lang = "en", fallback = "") {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === "string") return value || fallback;
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const code = normalizeLangCode(lang) || "en";
+    const match = value[code] ?? value.en ?? Object.values(value).find((v) => typeof v === "string" && v.trim());
+    return match || fallback;
+  }
+  return String(value) || fallback;
+}

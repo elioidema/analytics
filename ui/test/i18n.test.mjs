@@ -7,6 +7,7 @@ import {
   resolveLanguage,
   getDefaultLocaleForLang,
   createTranslator,
+  localizeText,
 } from "../js/i18n/index.js";
 import { getFormatOptions } from "../js/metrics.js";
 
@@ -67,4 +68,12 @@ test("Dutch language defaults number/currency locale to nl-NL when locale is omi
   // Explicit locale still wins over language default
   const explicit = getFormatOptions({ currency: "EUR", locale: "en-US" }, {}, "nl");
   assert.equal(explicit.locale, "en-US");
+});
+
+test("localizeText handles plain strings, language maps, and fallbacks", () => {
+  assert.equal(localizeText("Plain label", "nl"), "Plain label");
+  assert.equal(localizeText({ en: "Roll up by SKU", nl: "Groeperen op product" }, "nl"), "Groeperen op product");
+  assert.equal(localizeText({ en: "Roll up by SKU", nl: "Groeperen op product" }, "en"), "Roll up by SKU");
+  assert.equal(localizeText({ en: "English only" }, "nl"), "English only");
+  assert.equal(localizeText(null, "nl", "Fallback"), "Fallback");
 });

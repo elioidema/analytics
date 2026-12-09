@@ -6,14 +6,15 @@ export default {
   "topbar.searchPlaceholder": "Search...",
   "topbar.searchBtn": "Search",
   "topbar.rollupDefault": "Rollup",
-  "topbar.toolsTitle": "Settings, YAML & Diagnostics",
+  "topbar.toolsTitle": "Settings, YAML & Solr",
   "topbar.unsavedTooltip": "Unsaved dashboard YAML changes",
   "topbar.dashboardYaml": "Dashboard YAML",
   "topbar.datasetYaml": "Dataset YAML",
   "topbar.unsaved": "Unsaved",
-  "topbar.diagnostics": "Solr Diagnostics",
-  "topbar.hideDiagnostics": "Hide Solr Diagnostics",
-  "topbar.diagnosticsTiming": "Solr {solr}ms · Total {total}ms",
+  "topbar.solrQuery": "Solr Query JSON",
+  "topbar.hideSolrQuery": "Hide Solr Query JSON",
+  "topbar.solrQueryTiming": "Solr {solr}ms · Total {total}ms",
+  "topbar.solrConsole": "Solr Admin Console",
   "topbar.language": "Language",
 
   // Typeahead
@@ -22,9 +23,6 @@ export default {
 
   // Sidebar facets
   "facet.sortTooltip": "Toggle sort between Metric and Count",
-  "facet.byValue": "By Val",
-  "facet.byCurrency": "By {sym}",
-  "facet.byCount": "By #",
   "facet.editTooltip": "Edit this facet's YAML",
   "facet.all": "All",
   "facet.filterPlaceholder": "Filter {label}...",
@@ -38,8 +36,8 @@ export default {
   "facet.showMore": "Show more ({n} left)",
   "facet.showLess": "Show less",
 
-  // Diagnostics & active refinements
-  "diag.title": "Solr JSON Facet Request Diagnostics (POST /solr/{project}/query)",
+  // Query inspector & active refinements
+  "solrQuery.title": "Solr Query JSON (POST /solr/{project}/query)",
   "common.close": "Close",
   "common.save": "Save",
   "common.cancel": "Cancel",

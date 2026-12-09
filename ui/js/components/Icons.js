@@ -40,3 +40,25 @@ export function TrashIcon({ size = 14 } = {}) {
     </svg>
   `;
 }
+
+export function SortDescIcon({ size = 11 } = {}) {
+  return html`
+    <svg
+      width=${size}
+      height=${size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.8"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 4h10" />
+      <path d="M3 8h7" />
+      <path d="M3 12h4" />
+      <path d="M12.5 7.5v5.5" />
+      <path d="M10.5 11l2 2 2-2" />
+    </svg>
+  `;
+}

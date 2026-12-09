@@ -241,6 +241,9 @@ body {
   background: var(--primary-soft);
   color: #1d4ed8;
 }
+.topbar-menu-link {
+  text-decoration: none;
+}
 .topbar-menu-sep {
   height: 1px;
   background: var(--border);
@@ -624,14 +627,18 @@ tbody tr:hover { background: #f8fafc; }
 
 /* Facet Sort & Show More */
 .facet-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: #475569;
   font-size: 10.5px;
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
   cursor: pointer;
+  line-height: 1;
 }
 .facet-sort-btn:hover { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-border); }
 

@@ -15,11 +15,12 @@ import {
   writeStoredLanguage,
   resolveLanguage,
   createTranslator,
+  localizeText,
 } from "./i18n/index.js";
 import { ChartCard } from "./components/ChartCard.js";
 import { PivotCard } from "./components/PivotCard.js";
 import { YamlEditorDrawer } from "./components/YamlEditorDrawer.js";
-import { PencilIcon } from "./components/Icons.js";
+import { PencilIcon, SortDescIcon } from "./components/Icons.js";
 
 function getFieldLabel(dashboard, field) {
   if (!field) return "";
@@ -749,7 +750,7 @@ function App() {
               onInput=${(e) => handleSearchInput(e.target.value)}
               onKeyDown=${(e) => { if (e.key === "Escape") setSuggestions(null); }}
               onBlur=${() => setTimeout(() => setSuggestions(null), 180)}
-              placeholder=${dashboard?.default_search?.placeholder || t("topbar.searchPlaceholder")}
+              placeholder=${localizeText(dashboard?.default_search?.placeholder, lang, t("topbar.searchPlaceholder"))}
             />
             ${suggestions && html`
               <div class="typeahead-menu" onMouseDown=${(e) => e.preventDefault()}>
@@ -791,7 +792,7 @@ function App() {
         </form>
 
         ${dashboard?.default_rollup && html`
-          <label class="rollup-toggle" title=${dashboard.default_rollup.label || t("topbar.rollupDefault")}>
+          <label class="rollup-toggle" title=${localizeText(dashboard.default_rollup.label, lang, t("topbar.rollupDefault"))}>
             <input
               type="checkbox"
               role="switch"
@@ -801,7 +802,7 @@ function App() {
             <span class="toggle-track" aria-hidden="true">
               <span class="toggle-thumb"></span>
             </span>
-            <span class="toggle-label">${dashboard.default_rollup.label || t("topbar.rollupDefault")}</span>
+            <span class="toggle-label">${localizeText(dashboard.default_rollup.label, lang, t("topbar.rollupDefault"))}</span>
           </label>
         `}
 
@@ -870,8 +871,8 @@ function App() {
                     `)}
                   </div>
                 </div>
+                <div class="topbar-menu-sep"></div>
                 ${result && html`
-                  <div class="topbar-menu-sep"></div>
                   <button
                     type="button"
                     class="topbar-menu-item"
@@ -882,12 +883,23 @@ function App() {
                     }}
                   >
                     <div>
-                      <div>${showDiag ? t("topbar.hideDiagnostics") : t("topbar.diagnostics")}</div>
-                      <div class="menu-sub">${t("topbar.diagnosticsTiming", { solr: result.qTime, total: roundTripMs })}</div>
+                      <div>${showDiag ? t("topbar.hideSolrQuery") : t("topbar.solrQuery")}</div>
+                      <div class="menu-sub">${t("topbar.solrQueryTiming", { solr: result.qTime, total: roundTripMs })}</div>
                     </div>
                     ${showDiag && html`<span class="menu-check">✓</span>`}
                   </button>
                 `}
+                <a
+                  class="topbar-menu-item topbar-menu-link"
+                  role="menuitem"
+                  href="/solr/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick=${() => setShowToolsMenu(false)}
+                >
+                  <span>${t("topbar.solrConsole")}</span>
+                  <span class="menu-meta" aria-hidden="true">↗</span>
+                </a>
               </div>
             `}
           </div>
@@ -916,12 +928,14 @@ function App() {
                         class="facet-sort-btn"
                         onClick=${() => toggleFacetSort(def.field, activeSort)}
                         title=${t("facet.sortTooltip")}
+                        aria-label=${t("facet.sortTooltip")}
                       >
-                        ${activeSort === "metric_desc"
-                          ? (def.metric_format && def.metric_format !== "currency"
-                              ? t("facet.byValue")
-                              : t("facet.byCurrency", { sym: formatOpts.currencySymbol }))
-                          : t("facet.byCount")}
+                        <${SortDescIcon} size=${11} />
+                        <span>
+                          ${activeSort === "metric_desc"
+                            ? (def.metric_format && def.metric_format !== "currency" ? "Σ" : formatOpts.currencySymbol)
+                            : "#"}
+                        </span>
                       </button>
                     `}
                     <button
@@ -1056,7 +1070,7 @@ function App() {
           ${showDiag && lastPayload && html`
             <div class="card">
               <div class="card-header">
-                <span>${t("diag.title", { project })}</span>
+                <span>${t("solrQuery.title", { project })}</span>
                 <button class="btn" onClick=${() => setShowDiag(false)}>${t("common.close")}</button>
               </div>
               <pre class="diag-pre">${JSON.stringify(lastPayload, null, 2)}</pre>

@@ -6,14 +6,15 @@ export default {
   "topbar.searchPlaceholder": "Zoeken...",
   "topbar.searchBtn": "Zoeken",
   "topbar.rollupDefault": "Groeperen",
-  "topbar.toolsTitle": "Instellingen, YAML & Diagnostiek",
+  "topbar.toolsTitle": "Instellingen, YAML & Solr",
   "topbar.unsavedTooltip": "Niet-opgeslagen wijzigingen in dashboard-YAML",
   "topbar.dashboardYaml": "Dashboard-YAML",
   "topbar.datasetYaml": "Dataset-YAML",
   "topbar.unsaved": "Niet opgeslagen",
-  "topbar.diagnostics": "Solr-diagnostiek",
-  "topbar.hideDiagnostics": "Solr-diagnostiek verbergen",
-  "topbar.diagnosticsTiming": "Solr {solr}ms · Totaal {total}ms",
+  "topbar.solrQuery": "Solr-query (JSON)",
+  "topbar.hideSolrQuery": "Solr-query (JSON) verbergen",
+  "topbar.solrQueryTiming": "Solr {solr}ms · Totaal {total}ms",
+  "topbar.solrConsole": "Solr-beheerconsole",
   "topbar.language": "Taal",
 
   // Typeahead
@@ -22,9 +23,6 @@ export default {
 
   // Sidebar facets
   "facet.sortTooltip": "Wissel sortering tussen waarde en aantal",
-  "facet.byValue": "Op waarde",
-  "facet.byCurrency": "Op {sym}",
-  "facet.byCount": "Op #",
   "facet.editTooltip": "YAML van dit filter bewerken",
   "facet.all": "Alles",
   "facet.filterPlaceholder": "Filter {label}...",
@@ -38,8 +36,8 @@ export default {
   "facet.showMore": "Toon meer ({n} over)",
   "facet.showLess": "Toon minder",
 
-  // Diagnostics & active refinements
-  "diag.title": "Solr JSON Facet-verzoekdiagnostiek (POST /solr/{project}/query)",
+  // Query inspector & active refinements
+  "solrQuery.title": "Solr-query (JSON) — POST /solr/{project}/query",
   "common.close": "Sluiten",
   "common.save": "Opslaan",
   "common.cancel": "Annuleren",
