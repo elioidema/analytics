@@ -2,7 +2,7 @@
 
 A fast, lightweight, **copy-and-move** faceted search and analytics workbench — **powered by Apache Solr** and a **zero-build web UI**.
 
-Ingest data from **CSV, JSONL, or SQL databases (JDBC)**, declare dashboards in **YAML**, and explore millions of rows with multi-select filtering, real-time aggregations (`SUM`, `AVG`, `P95`, `HLL`, `% of total`), interactive charts, 2D heatmaps, and an **in-browser live YAML editor** — **requiring only JDK 21**.
+Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live stream via JSONL-over-stdio**, declare dashboards in **YAML**, and explore millions of rows with multi-select filtering, real-time aggregations (`SUM`, `AVG`, `P95`, `DISTINCT`, `% of total`), interactive charts, 2D heatmaps, and an **in-browser live YAML editor** — **requiring only JDK 21**.
 
 ![FacetDash — Filtered view with Quick Views, KPI share badges, and interactive charts](docs/images/sales-explorer.png)
 
@@ -11,7 +11,7 @@ Ingest data from **CSV, JSONL, or SQL databases (JDBC)**, declare dashboards in 
 - [Quick Start (2 Minutes)](#quick-start-2-minutes)
 - [Portable Two-Folder Architecture](#portable-two-folder-architecture)
 - [Interactive Exploration & Live YAML Editing](#interactive-exploration--live-yaml-editing)
-- [Loading Your Own Data (CSV, JSONL, or SQL / JDBC)](#loading-your-own-data-csv-jsonl-or-sql--jdbc)
+- [Loading Data & the `flow` Utility](#loading-data--the-flow-utility)
 - [Reference (CLI, Expressions, Security)](#reference)
 
 ---
@@ -101,14 +101,16 @@ Click the **pencil icon** on any component (KPIs, facet, chart, pivot, or table)
 
 ---
 
-## Loading Your Own Data (CSV, JSONL, or SQL / JDBC)
+## Loading Data & the `flow` Utility
+
+FacetDash separates the **Workbench** (Apache Solr + zero-build Explorer UI + YAML dashboards) from **Ingestion**. The bundled `flow` CLI (`engine/bin/flow.cmd` on Windows, `engine/bin/flow.sh` on Linux/macOS) handles CSV, JSONL, SQL/JDBC, Unix pipes (`--stdin`), live near-real-time streaming (`--stream`), and language-agnostic `command:` plugins — or you can bypass `flow` completely and push JSON straight to Solr.
 
 ### 4-Step Project Workflow
 ```powershell
-# 1. Scaffold projects/my_project/{data,flow,dashboards}
+# 1. Scaffold projects/my_project/{data,flow,dashboards} (includes Git-friendly .gitignore)
 .\build\dist\facetdash\engine\bin\flow.cmd init my_project
 
-# 2. Configure projects/my_project/flow/flow.yaml (CSV, JSONL, or JDBC — see below)
+# 2. Configure projects/my_project/flow/flow.yaml (CSV, JSONL, JDBC, or command plugin — see below)
 # 3. Validate config, headers/query, transforms, and dashboards
 .\build\dist\facetdash\engine\bin\flow.cmd validate my_project
 
@@ -135,15 +137,71 @@ mapping:
   dt_order_date: "isoDate(order_date, 'yyyy-MM-dd')"
 ```
 
-#### Option B: JSONL / NDJSON (Supports Nested Dot Paths)
+#### Option D: Web APIs, Live Streams & Plugins (JSONL over stdio)
+Instead of hardcoding dozens of fragile API connectors inside FacetDash, `flow` treats **newline-delimited JSON (JSONL) over stdout/stdin** as a universal, language-agnostic plugin interface. Use any tool (`curl`, `jq`, Python, Node, Go, `dlt`, `websocat`) while keeping FacetDash's mapping, filtering, transforms, watermarks, and Solr batching.
+
+**1. Pipe any REST API or live SSE stream via `--stdin` (Bash):**
+```bash
+# Batch-ingest a REST API response with curl + jq (uses project's flow.yaml mapping & mode: swap)
+curl -sfH "Authorization: Bearer $API_TOKEN" "https://api.example.com/v1/orders" \
+  | jq -c '.items[]' \
+  | ./engine/bin/flow.sh run my_project --stdin
+
+# Live-stream an SSE feed into Solr with 2-second near-real-time softCommit (Ctrl+C flushes & commits)
+curl -sN -H "User-Agent: FacetDash/0.1" "https://stream.wikimedia.org/v2/stream/recentchange" \
+  | sed -n 's/^data: //p' \
+  | ./engine/bin/flow.sh run wiki_live --stdin --stream --flush-ms 2000
+```
+
+**2. Declare a reusable plugin script with `command:` in `flow/flow.yaml`:**
+```yaml
+mode: upsert
+skip_bad_rows: true
+command:
+  exec: ["bash", "sources/fetch_api.sh"]     # cwd = projects/<name>/flow/
+  env:
+    API_TOKEN: "${env:MY_API_TOKEN}"         # optional env vars (${env:...} supported)
+  watermark_column: "updated_at"             # passed to script as FACETDASH_WATERMARK (and ${watermark} in exec)
+  watermark_initial: "2026-01-01T00:00:00Z"
+stream:                                      # omit for finite batch/swap runs; enable for continuous feeds
+  enabled: false
+  flush_interval_ms: 2000
+  flush_batch_size: 200
+mapping:
+  id: "${id}"
+  dim_brand: "${item.brand}"
+  dim_tag: "${tags.0}"
+  num_revenue: "double(amount)"
+  dt_updated: "${updated_at}"
+```
+
+Example `projects/my_project/flow/sources/fetch_api.sh` emitting JSONL to stdout:
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+curl -sfH "Authorization: Bearer ${API_TOKEN}" \
+  "https://api.example.com/v1/orders?since=${FACETDASH_WATERMARK:-2026-01-01T00:00:00Z}" \
+  | jq -c '.items[]'
+```
+
+**3. Or bypass `flow` completely (Direct Solr JSON Push):**  
+Because the Explorer UI only relies on the field-prefix convention below, external ETL tools (Airbyte, dlt, n8n, Python, etc.) can push documents straight into a project's Solr core over HTTP:
+```bash
+curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCommit=true" \
+  -H "Content-Type: application/json" \
+  -d '[{"id":"ORD-1","dim_brand":"Sony","num_revenue":349.99,"dt_order_date":"2026-05-01T00:00:00Z"}]'
+```
+
+#### Option B: JSONL / NDJSON (Supports Nested Dot Paths & Array Indices)
 ```yaml
 mode: swap
 skip_bad_rows: true
 jsonl:
-  file: "sources/*.jsonl"
+  file: "sources/*.jsonl"       # or "-" to read directly from stdin
 mapping:
   id: "${id}"
   dim_brand: "${item.brand}"
+  dim_primary_tag: "${item.tags.0}"
   hier_category: "hierarchy(item.cat, item.sub)"
   txt_title: "${item.title}"
   num_revenue: "double(price) * long(qty)"
@@ -179,6 +237,61 @@ mapping:
   dt_order_date: "isoDate(order_date, 'yyyy-MM-dd')"
 ```
 
+#### Option D: Web APIs, Live Streams & Plugins (JSONL over stdio)
+Instead of hardcoding dozens of fragile API connectors inside FacetDash, `flow` treats **newline-delimited JSON (JSONL) over stdout/stdin** as a universal, language-agnostic plugin interface. Use any tool (`curl`, `jq`, Python, Node, Go, `dlt`, `websocat`) while keeping FacetDash's mapping, filtering, transforms, watermarks, and Solr batching.
+
+**1. Pipe any REST API or live SSE stream via `--stdin` (Bash):**
+```bash
+# Batch-ingest a REST API response with curl + jq (uses project's flow.yaml mapping & mode: swap)
+curl -sfH "Authorization: Bearer $API_TOKEN" "https://api.example.com/v1/orders" \
+  | jq -c '.items[]' \
+  | ./engine/bin/flow.sh run my_project --stdin
+
+# Live-stream an SSE feed into Solr with 2-second near-real-time softCommit (Ctrl+C flushes & commits)
+curl -sN -H "User-Agent: FacetDash/0.1" "https://stream.wikimedia.org/v2/stream/recentchange" \
+  | sed -n 's/^data: //p' \
+  | ./engine/bin/flow.sh run wiki_live --stdin --stream --flush-ms 2000
+```
+
+**2. Declare a reusable plugin script with `command:` in `flow/flow.yaml`:**
+```yaml
+mode: upsert
+skip_bad_rows: true
+command:
+  exec: ["bash", "sources/fetch_api.sh"]     # cwd = projects/<name>/flow/
+  env:
+    API_TOKEN: "${env:MY_API_TOKEN}"         # optional env vars (${env:...} supported)
+  watermark_column: "updated_at"             # passed to script as FACETDASH_WATERMARK (and ${watermark} in exec)
+  watermark_initial: "2026-01-01T00:00:00Z"
+stream:                                      # omit for finite batch/swap runs; enable for continuous feeds
+  enabled: false
+  flush_interval_ms: 2000
+  flush_batch_size: 200
+mapping:
+  id: "${id}"
+  dim_brand: "${item.brand}"
+  dim_tag: "${tags.0}"
+  num_revenue: "double(amount)"
+  dt_updated: "${updated_at}"
+```
+
+Example `projects/my_project/flow/sources/fetch_api.sh` emitting JSONL to stdout:
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+curl -sfH "Authorization: Bearer ${API_TOKEN}" \
+  "https://api.example.com/v1/orders?since=${FACETDASH_WATERMARK:-2026-01-01T00:00:00Z}" \
+  | jq -c '.items[]'
+```
+
+**3. Or bypass `flow` completely (Direct Solr JSON Push):**  
+Because the Explorer UI only relies on the field-prefix convention below, external ETL tools (Airbyte, dlt, n8n, Python, etc.) can push documents straight into a project's Solr core over HTTP:
+```bash
+curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCommit=true" \
+  -H "Content-Type: application/json" \
+  -d '[{"id":"ORD-1","dim_brand":"Sony","num_revenue":349.99,"dt_order_date":"2026-05-01T00:00:00Z"}]'
+```
+
 ### Field Naming Convention (Zero Manual Schema Edits)
 Prefix output fields in `mapping:` and Solr automatically indexes them with off-heap `docValues`:
 
@@ -198,27 +311,37 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 ## Reference
 
 <details>
-<summary><strong>CLI Commands (<code>engine/bin/flow.cmd</code> or <code>flow.sh</code>)</strong></summary>
+<summary><strong><code>flow</code> CLI Commands &amp; Flags (<code>engine/bin/flow.cmd</code> or <code>flow.sh</code>)</strong></summary>
 
 | Command | Description |
 | :--- | :--- |
-| `flow init <project>` | Create a new swap-ready project (`data/slot_a`, `flow/`, `dashboards/`) |
-| `flow validate <project>` | Validate `flow.yaml`, source files/JDBC config, expressions, transform script, and all dashboards |
-| `flow run <project>` | Stream-ingest CSV, JSONL, or JDBC SQL into Solr (`swap`, `replace`, or `upsert`) |
+| `flow init <project>` | Create a new swap-ready project (`data/slot_a`, `flow/`, `dashboards/`, Git-friendly `.gitignore`) |
+| `flow validate <project>` | Validate `flow.yaml`, source files/JDBC/command config, expressions, transform script, and all dashboards |
+| `flow run <project> [flags]` | Ingest CSV, JSONL, JDBC SQL, `command:` plugin, or stdin into Solr (`swap`, `replace`, or `upsert`) |
+| `flow reload <project>` | Safely unload and reload an on-disk project core in a running Solr instance without restarting the engine |
 | `flow stats <project>` | Show live Solr doc count, disk size, segment count, and dashboards |
 | `flow optimize <project> [--segments 4]` | Merge Lucene segments to shrink index footprint after a bulk load |
 | `flow generate <project> [--rows N]` | Generate a deterministic synthetic retail CSV for testing/benchmarking |
 | `flow bench <project> [--iterations 25]` | Run faceted analytics latency benchmark (cold, p50, p95, QTime) |
+
+**`flow run` streaming & pipe flags:**
+- `--stdin`: Read JSONL records from standard input (reuses the project's `mapping:`, `filter:`, and `transform_script:`).
+- `--stream`: Enable near-real-time micro-batching (`softCommit=true` on flush, graceful final hard commit on `Ctrl+C`; overrides `mode: swap` to `upsert`).
+- `--flush-ms <N>`: Streaming flush interval in milliseconds *(default: `2000`)*.
+- `--flush-batch <N>`: Streaming micro-batch size *(default: `200`)*.
+- `--max-events <N>`: Stop cleanly after indexing `N` events *(default: unlimited)*.
+
+**Global options (any command):** `--projects-dir <path>` *(default: `../projects`)*, `--solr <url>` *(default: `http://localhost:8080/solr`)*.
 
 </details>
 
 <details>
 <summary><strong><code>flow.yaml</code> Expressions, Filters &amp; Compiled Java Transforms</strong></summary>
 
-- **Mapping functions**: `${col}`, `${0}` (headerless CSV), `double()`, `long()`, `bool()`, `isoDate(col, 'yyyy-MM-dd')`, `hierarchy(a, b, c)`, `split(col, ';')`, `lower()`, `upper()`, `trim()`, `coalesce(a, 'fallback')`, `concat(...)`, `replace(col, old, new)`, `round(expr, 2)`, `abs(expr)`, and precedence-aware arithmetic (`+ - * /` with parentheses).
+- **Mapping functions**: `${col}`, `${nested.path.0}` (JSON dot paths & array indices), `${0}` (headerless CSV), `double()`, `long()`, `bool()`, `isoDate(col, 'yyyy-MM-dd')`, `hierarchy(a, b, c)`, `split(col, ';')`, `lower()`, `upper()`, `trim()`, `coalesce(a, 'fallback')`, `concat(...)`, `replace(col, old, new)`, `round(expr, 2)`, `abs(expr)`, and precedence-aware arithmetic (`+ - * /` with parentheses).
 - **Row filter**: `filter: "long(qty) > 0 && double(price) >= 10"` (supports `&&`, `||`, `==`, `!=`, `>`, `>=`, `<`, `<=`).
-- **Environment variables**: `${env:VAR}` or `${env:VAR:-default}` in `jdbc.url`, `jdbc.user`, and `jdbc.password`.
-- **Custom JVM transform hook**: Set `transform_script: "MyTransform.java"` (under `csv:`, `jsonl:`, or `jdbc:`) implementing `com.facetdash.flow.RowTransform`. Compiled in-memory by the host JDK 21 `javac` with zero extra dependencies and native JIT speed.
+- **Environment variables**: `${env:VAR}` or `${env:VAR:-default}` in `jdbc.url`, `jdbc.user`, `jdbc.password`, `command.exec`, and `command.env`.
+- **Custom JVM transform hook**: Set `transform_script: "MyTransform.java"` (under `csv:`, `jsonl:`, `jdbc:`, or `command:`) implementing `com.facetdash.flow.RowTransform`. Compiled in-memory by the host JDK 21 `javac` with zero extra dependencies and native JIT speed.
 
 </details>
 
