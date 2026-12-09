@@ -74,7 +74,7 @@ Everything splits into **two cleanly separated folders**: upgrade `engine/` with
 | **`projects/<name>/flow/`** | `flow.yaml` ingestion & field mapping config, optional source files (`sources/`), project-local JDBC drivers (`drivers/`), and optional compiled Java transforms. |
 | **`projects/<name>/dashboards/`** | Hot-reloaded `.yaml` / `.json` front-end dashboard definitions (add as many views per project as you want). |
 
-Adjust default port (`8080`), JVM heap (`3g`), default `currency` (`USD`, `EUR`, `GBP`, etc.) / `locale`, or relative `projects/` location in `engine/config.yaml`.
+Adjust default port (`8080`), JVM heap (`3g`), default `currency` (`USD`, `EUR`, `GBP`, etc.), UI `language` (`en`, `nl`) / `locale`, or relative `projects/` location in `engine/config.yaml`.
 
 ---
 
@@ -348,7 +348,7 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 <details>
 <summary><strong>Dashboard YAML Quick Reference (<code>dashboards/*.yaml</code>)</strong></summary>
 
-- **Currency & locale**: Set top-level `currency: EUR` (any ISO 4217 code such as `EUR`, `USD`, `GBP`) and optional `locale: nl-NL` in a dashboard YAML, or set a global default in `engine/config.yaml`.
+- **Currency, language & locale**: Set top-level `currency: EUR` (any ISO 4217 code such as `EUR`, `USD`, `GBP`), UI `language: nl` (`en`, `nl`), and optional `locale: nl-NL` in a dashboard YAML, set global defaults in `engine/config.yaml`, or switch language directly in the top-right `⋮` menu. Add new languages by dropping a dictionary file into `ui/js/i18n/`.
 - **`kpis`**: `expr` (`count()`, `sum()`, `avg()`, `min()`, `max()`, `percentile(f, 95)`, `distinct(f)` / `count_distinct(f)` / `hll(f)`, `exact_distinct(f)`) or `derived` (`sum(num_profit) / sum(num_revenue)`). Formats: `integer`, `number`, `currency`, `percent`, `date`.
 - **`presets`**: Quick-view filter buttons (`{ id, label, q?, filters?, hierFilter?, rangeFilters?, rollup?, sort? }`).
 - **`curation`**: Declarative `synonyms` (`anc: "noise cancelling"`), `default_filters`, `boost_queries`, and `pin_ids`.
