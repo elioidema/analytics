@@ -74,9 +74,27 @@ class ExpressionCompilerTest {
         val pass = ExpressionCompiler.compileFilter("long(qty) > 0 && double(price) >= 100", header)
         val fail = ExpressionCompiler.compileFilter("long(qty) > 5 || trim(brand) == 'Bose'", header)
         val neq = ExpressionCompiler.compileFilter("trim(brand) != 'Bose'", header)
+        val ltLe = ExpressionCompiler.compileFilter("long(qty) < 10 && double(discount) <= 10.5", header)
 
         assertTrue(pass(row))
         assertFalse(fail(row))
         assertTrue(neq(row))
+        assertTrue(ltLe(row))
+    }
+
+    @Test
+    fun `handles edge cases, templates, abs, int, division by zero, and errors`() {
+        assertEquals("ORD-1:Sony", ExpressionCompiler.compile("\${order_id}:Sony", header)(row))
+        assertEquals(10.5, ExpressionCompiler.compile("abs(double(discount) - 21.0)", header)(row))
+        assertEquals(3L, ExpressionCompiler.compile("int(qty)", header)(row))
+        assertEquals(0.0, ExpressionCompiler.compile("double(price) / 0", header)(row))
+
+        val falseRow = row.copyOf().also { it[10] = "no"; it[3] = ""; it[7] = "2026-04-15 12:30:00" }
+        assertEquals(false, ExpressionCompiler.compile("bool(active)", header)(falseRow))
+        assertEquals(listOf("0/Electronics"), ExpressionCompiler.compile("hierarchy(cat, subcat, seg)", header)(falseRow))
+        assertEquals("2026-04-15T12:30:00Z", ExpressionCompiler.compile("isoDate(date, 'yyyy-MM-dd HH:mm:ss')", header)(falseRow))
+
+        val ex = kotlin.runCatching { ExpressionCompiler.compile("\${does_not_exist}", header) }.exceptionOrNull()
+        assertTrue(ex is IllegalArgumentException || ex is IllegalStateException)
     }
 }

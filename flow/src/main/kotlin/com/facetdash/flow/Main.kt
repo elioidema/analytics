@@ -125,7 +125,7 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun initProject(projectDir: Path, name: String) {
+internal fun initProject(projectDir: Path, name: String) {
     // Use data/slot_a/ so zero-downtime mode: swap alternates cleanly between slot_a and slot_b
     val slotADir = projectDir.resolve("data/slot_a")
     val flowDir = projectDir.resolve("flow")
