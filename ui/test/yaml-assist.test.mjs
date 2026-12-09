@@ -207,3 +207,163 @@ test("findAddableSections locates section end lines and insertSectionItem append
   const parsedKpis = parseYamlText(afterKpi.nextText);
   assert.equal(parsedKpis.length, 2);
 });
+
+test("autocomplete handles missing space after colon, quotes, inline comments, and nested flow objects", () => {
+  // Missing space immediately after colon inserts leading space
+  const noSpace = "currency:\n";
+  const ctxNoSpace = getYamlAutocompleteContext(noSpace, "currency:".length, { mode: "dashboard" });
+  assert.ok(ctxNoSpace);
+  assert.equal(ctxNoSpace.needsLeadingSpace, true);
+  assert.equal(applyYamlAutocomplete(noSpace, ctxNoSpace, "EUR").nextText, "currency: EUR\n");
+
+  // Double and single quotes are preserved on replacement
+  const quoted = "currency: \"EUR\"\nlocale: 'nl-NL'\n";
+  const ctxDq = getYamlAutocompleteContext(quoted, quoted.indexOf("EUR") + 1, { mode: "dashboard" });
+  assert.equal(ctxDq.quoteChar, '"');
+  assert.equal(applyYamlAutocomplete(quoted, ctxDq, "USD").nextText, "currency: \"USD\"\nlocale: 'nl-NL'\n");
+
+  const ctxSq = getYamlAutocompleteContext(quoted, quoted.indexOf("nl-NL") + 2, { mode: "dashboard" });
+  assert.equal(ctxSq.quoteChar, "'");
+  assert.equal(applyYamlAutocomplete(quoted, ctxSq, "en-US").nextText, "currency: \"EUR\"\nlocale: 'en-US'\n");
+
+  // Inline comments are preserved when editing value, and cursor inside comment returns null
+  const withComment = "currency: EUR  # dashboard default\n";
+  const ctxVal = getYamlAutocompleteContext(withComment, withComment.indexOf("EUR") + 2, { mode: "dashboard" });
+  assert.ok(ctxVal);
+  assert.equal(applyYamlAutocomplete(withComment, ctxVal, "GBP").nextText, "currency: GBP  # dashboard default\n");
+
+  const ctxInComment = getYamlAutocompleteContext(withComment, withComment.indexOf("default"), { mode: "dashboard" });
+  assert.equal(ctxInComment, null);
+
+  // Nested flow objects with closed sibling objects before the cursor
+  const nestedFlow = '  - { id: p1, filters: { dim_brand: ["Sony"] }, rangeFilters: { num_price: { start: 100, inclusive: true } }, format: cur }';
+  const ctxInclusive = getYamlAutocompleteContext(nestedFlow, nestedFlow.indexOf("true") + 2, { mode: "dashboard" });
+  assert.ok(ctxInclusive);
+  assert.equal(ctxInclusive.key, "inclusive");
+  assert.deepEqual(ctxInclusive.options, ["true", "false"]);
+
+  const ctxOuterAfterSibling = getYamlAutocompleteContext(nestedFlow, nestedFlow.indexOf("cur }") + 2, { mode: "dashboard" });
+  assert.ok(ctxOuterAfterSibling);
+  assert.equal(ctxOuterAfterSibling.key, "format");
+  assert.deepEqual(ctxOuterAfterSibling.options, ["currency", "currency_full"]);
+});
+
+test("autocomplete respects prefix-first ordering, numeric range gap exclusion, chart sort_by exclusion, and 0-indent lists", () => {
+  // Prefix matches appear before substring matches (`bar` before `horizontal_bar` / `stacked_bar`)
+  const partialChart = "charts:\n- id: c1\n  type: bar\n";
+  const ctx0Indent = getYamlAutocompleteContext(partialChart, partialChart.indexOf("bar") + 3, { mode: "dashboard" });
+  assert.ok(ctx0Indent);
+  assert.equal(ctx0Indent.exactMatch, "bar");
+  assert.ok(ctx0Indent.options.includes("stacked_bar"));
+
+  const partialSubstr = "charts:\n  - id: c1\n    type: ar\n";
+  const ctxSubstr = getYamlAutocompleteContext(partialSubstr, partialSubstr.indexOf("type: ar") + "type: ar".length, { mode: "dashboard" });
+  assert.ok(ctxSubstr);
+  assert.ok(ctxSubstr.options.includes("bar"));
+  assert.ok(ctxSubstr.options.includes("stacked_area"));
+
+  // Prefix matches appear before substring matches (`range` before `date_range` when typing `ran`)
+  const prefixOrderYaml = "facets:\n  - field: dt_order_date\n    type: ran\n";
+  const ctxPrefixOrder = getYamlAutocompleteContext(
+    prefixOrderYaml,
+    prefixOrderYaml.indexOf("type: ran") + "type: ran".length,
+    { mode: "dashboard" }
+  );
+  assert.deepEqual(ctxPrefixOrder.options, ["range", "date_range"]);
+
+  // Non-matching partial returns null
+  const nonMatch = "currency: ZZZ\n";
+  assert.equal(getYamlAutocompleteContext(nonMatch, nonMatch.indexOf("ZZZ") + 3, { mode: "dashboard" }), null);
+
+  // Numeric range `gap` must NOT suggest date_range gaps
+  const numRange = "facets:\n  - field: num_price\n    type: range\n    gap: 500\n";
+  assert.equal(getYamlAutocompleteContext(numRange, numRange.indexOf("500") + 2, { mode: "dashboard" }), null);
+
+  // Chart facet `sort_by` accepts custom expressions and must NOT lock to facet sort_by enums
+  const chartSort = "charts:\n  - id: c1\n    facet:\n      field: dim_brand\n      sort_by: rev\n";
+  assert.equal(getYamlAutocompleteContext(chartSort, chartSort.indexOf("rev") + 2, { mode: "dashboard" }), null);
+
+  // Language, yAxisIndex, and flow.yaml charset / delimiter options
+  const misc = "language: en\ncharts:\n  - id: c1\n    metrics:\n      - { id: m1, yAxisIndex: 1 }\n";
+  assert.deepEqual(
+    getYamlAutocompleteContext(misc, misc.indexOf("en") + 2, { mode: "dashboard" }).options,
+    ["en", "nl"]
+  );
+  assert.deepEqual(
+    getYamlAutocompleteContext(misc, misc.indexOf("1 }") + 1, { mode: "dashboard" }).options,
+    ["0", "1"]
+  );
+
+  const flowCharset = "csv:\n  charset: UTF-8\n  delimiter: \",\"\n";
+  assert.ok(
+    getYamlAutocompleteContext(flowCharset, flowCharset.indexOf("UTF-8") + 3, { mode: "flow" }).options.includes("ISO-8859-1")
+  );
+  const delimCtx = getYamlAutocompleteContext(flowCharset, flowCharset.indexOf('","') + 1, { mode: "flow" });
+  assert.ok(delimCtx.options.includes(";"));
+  assert.equal(applyYamlAutocomplete(flowCharset, delimCtx, ";").nextText, 'csv:\n  charset: UTF-8\n  delimiter: ";"\n');
+});
+
+test("findAddableSections and insertSectionItem cover trailing comments, empty sections, component modes, and flow exclusion", () => {
+  const schemaFields = [
+    { name: "dim_brand", group: "dim" },
+    { name: "dim_region", group: "dim" },
+    { name: "num_revenue", group: "num" },
+    { name: "dt_order_date", group: "date" },
+  ];
+
+  // Trailing blank lines & comments must not push endLine beyond the last real content line
+  const withComments = [
+    "presets:",
+    "  - id: p1",
+    "    label: One",
+    "  # trailing comment",
+    "",
+    "facets:",
+    "charts:",
+    "  - id: c1",
+    "    type: bar",
+  ].join("\n");
+
+  const secs = findAddableSections(withComments, { mode: "dashboard" });
+  assert.deepEqual(
+    secs.map((s) => [s.section, s.endLine]),
+    [
+      ["presets", 2],
+      ["facets", 5],
+      ["charts", 8],
+    ]
+  );
+
+  // Inserting into empty keyed section (`facets:` with no items) produces valid YAML
+  const facetsRes = insertSectionItem(withComments, secs[1], schemaFields);
+  const parsedFacets = parseYamlText(facetsRes.nextText);
+  assert.equal(parsedFacets.facets.length, 1);
+  assert.equal(parsedFacets.presets.length, 1);
+  assert.equal(parsedFacets.charts.length, 1);
+
+  // Inserting into presets and charts produces valid YAML
+  const presetsRes = insertSectionItem(withComments, secs[0], schemaFields);
+  assert.equal(parseYamlText(presetsRes.nextText).presets.length, 2);
+
+  const chartsRes = insertSectionItem(withComments, secs[2], schemaFields);
+  assert.equal(parseYamlText(chartsRes.nextText).charts.length, 2);
+
+  // Component mode: records_table detects columns and appends a valid column
+  const rtYaml = "page_size: 25\ncolumns:\n  - field: txt_title\n    label: Title\n";
+  const rtSecs = findAddableSections(rtYaml, { mode: "component", section: "records_table" });
+  assert.equal(rtSecs.length, 1);
+  assert.equal(rtSecs[0].section, "columns");
+  assert.equal(rtSecs[0].endLine, 3);
+  const afterCol = insertSectionItem(rtYaml, rtSecs[0], schemaFields);
+  assert.equal(parseYamlText(afterCol.nextText).columns.length, 2);
+
+  // Component mode: empty `[]` root list for presets
+  const emptyPresets = "[]\n";
+  const emptyPresetSecs = findAddableSections(emptyPresets, { mode: "component", section: "presets" });
+  assert.equal(emptyPresetSecs.length, 1);
+  assert.equal(emptyPresetSecs[0].isEmptyArray, true);
+  assert.equal(parseYamlText(insertSectionItem(emptyPresets, emptyPresetSecs[0], schemaFields).nextText).length, 1);
+
+  // flow.yaml never shows inline section add buttons
+  assert.deepEqual(findAddableSections("mode: swap\nmapping:\n  id: col_id\n", { mode: "flow" }), []);
+});
