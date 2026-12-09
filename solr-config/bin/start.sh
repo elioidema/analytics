@@ -25,6 +25,7 @@ UI_DIR="$ENGINE_DIR/ui"
 RUNTIME_DIR="$ENGINE_DIR/runtime"
 
 export SOLR_LOGS_DIR="$RUNTIME_DIR/pids"
+export SOLR_SECURITY_MANAGER_ENABLED="${SOLR_SECURITY_MANAGER_ENABLED:-false}"
 JAVA_OPTS="-Dfacetdash.engine.dir=$ENGINE_DIR -Dfacetdash.projects.dir=$PROJECTS_DIR -Dfacetdash.ui.dir=$UI_DIR"
 
 echo "== Starting FacetDash (Apache Solr + Zero-Build Explorer UI) =="

@@ -45,6 +45,9 @@ Write-Host "   Heap:     $Heap"
 
 $JavaOpts = "-Dfacetdash.engine.dir=$EngineProp -Dfacetdash.projects.dir=$ProjectsProp -Dfacetdash.ui.dir=$UiProp"
 $env:SOLR_LOGS_DIR = Join-Path $RuntimeDir "pids"
+if (-not $env:SOLR_SECURITY_MANAGER_ENABLED) {
+    $env:SOLR_SECURITY_MANAGER_ENABLED = "false"
+}
 
 if ($Foreground) {
     & $SolrCmd start -f -p $Port -m $Heap -s $RuntimeProp -a $JavaOpts
