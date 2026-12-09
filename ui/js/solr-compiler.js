@@ -11,6 +11,51 @@ export function normalizeSolrExpr(expr) {
     .replace(/\bexact_distinct\s*\(/gi, "unique(");
 }
 
+const GLOBAL_COUNT_RE = /^count\(\s*1?\s*\)$/i;
+const FIELD_COUNT_RE = /^count\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$/i;
+
+export function isGlobalCountExpr(expr) {
+  return typeof expr === "string" && GLOBAL_COUNT_RE.test(expr.trim());
+}
+
+/**
+ * Compiles a dashboard metric expression into a Solr JSON Facet specification:
+ *   - `count()` or `count(1)` -> `{ kind: "global_count" }` (uses Solr numFound / bucket count)
+ *   - `count(<field>)` on single-valued DocValues field -> `{ kind: "scalar", solrFacet: "countvals(<field>)", isAdditive: true }`
+ *   - `count(<field>)` on `txt_*` or multi-valued `dim_*`/`hier_*` -> `{ kind: "query_count", solrFacet: { type: "query", q: "<field>:[* TO *]" }, isAdditive: true }`
+ *   - Other expressions -> `{ kind: "scalar", solrFacet: normalizeSolrExpr(expr), isAdditive: /^sum\(/i.test(...) }`
+ */
+export function compileMetricExpr(expr) {
+  const trimmed = String(expr || "").trim();
+  if (!trimmed || GLOBAL_COUNT_RE.test(trimmed)) {
+    return { kind: "global_count", solrFacet: null, isAdditive: true };
+  }
+  const fm = trimmed.match(FIELD_COUNT_RE);
+  if (fm) {
+    const field = fm[1];
+    if (field.startsWith("txt_") || field.startsWith("dim_") || field.startsWith("hier_")) {
+      return {
+        kind: "query_count",
+        solrFacet: { type: "query", q: `${field}:[* TO *]` },
+        isAdditive: true,
+      };
+    }
+    return { kind: "scalar", solrFacet: `countvals(${field})`, isAdditive: true };
+  }
+  const solrExpr = normalizeSolrExpr(trimmed);
+  return {
+    kind: "scalar",
+    solrFacet: solrExpr,
+    isAdditive: /^sum\(/i.test(solrExpr) || /^countvals\(/i.test(solrExpr),
+  };
+}
+
+function readMetricVal(rawVal) {
+  if (rawVal === undefined || rawVal === null) return 0;
+  if (typeof rawVal === "object" && rawVal.count !== undefined) return rawVal.count;
+  return rawVal;
+}
+
 function escapeSolrValue(v) {
   return String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
@@ -136,7 +181,100 @@ export function createInitialState(dashboard, overrides = null) {
   };
 }
 
-function buildFilterQueries(dashboard, state) {
+function wrapScopedFq(field, rawClause, factMap) {
+  if (!factMap || !Array.isArray(factMap.allFacts) || factMap.allFacts.length <= 1 || field === "dim_fact_type") {
+    return `{!tag=${field}}${rawClause}`;
+  }
+  const owners = factMap.fieldOwners?.[field];
+  if (owners && owners.length > 0 && owners.length < factMap.allFacts.length) {
+    const ownerExpr = owners.map((o) => `"${escapeSolrValue(o)}"`).join(" OR ");
+    return `{!tag=${field}}(${rawClause} OR (*:* -dim_fact_type:(${ownerExpr})))`;
+  }
+  return `{!tag=${field}}${rawClause}`;
+}
+
+function buildHierarchyFq(field, pathVal, factMap) {
+  const exactClause = `${field}:"${escapeSolrValue(pathVal)}"`;
+  if (!factMap || !Array.isArray(factMap.allFacts) || factMap.allFacts.length <= 1) {
+    return `{!tag=${field}}${exactClause}`;
+  }
+  const depthMap = factMap.hierMaxDepth?.[field];
+  if (!depthMap) {
+    return wrapScopedFq(field, exactClause, factMap);
+  }
+  const slashIdx = pathVal.indexOf("/");
+  if (slashIdx <= 0) {
+    return wrapScopedFq(field, exactClause, factMap);
+  }
+  const selectedDepth = parseInt(pathVal.slice(0, slashIdx), 10);
+  const segments = pathVal.slice(slashIdx + 1).split("/");
+  if (Number.isNaN(selectedDepth) || segments.length === 0) {
+    return wrapScopedFq(field, exactClause, factMap);
+  }
+
+  const byParentDepth = new Map();
+  const missingFacts = [];
+  for (const fact of factMap.allFacts) {
+    const maxD = depthMap[fact];
+    if (maxD === undefined) {
+      missingFacts.push(fact);
+    } else if (maxD < selectedDepth) {
+      if (!byParentDepth.has(maxD)) byParentDepth.set(maxD, []);
+      byParentDepth.get(maxD).push(fact);
+    }
+  }
+
+  if (byParentDepth.size === 0 && missingFacts.length === 0) {
+    return `{!tag=${field}}${exactClause}`;
+  }
+
+  const branches = [exactClause];
+  for (const [parentDepth, facts] of byParentDepth.entries()) {
+    const ancestorPath = `${parentDepth}/${segments.slice(0, parentDepth + 1).join("/")}`;
+    const factExpr = facts.map((f) => `"${escapeSolrValue(f)}"`).join(" OR ");
+    branches.push(`(dim_fact_type:(${factExpr}) AND ${field}:"${escapeSolrValue(ancestorPath)}")`);
+  }
+  if (missingFacts.length > 0) {
+    const missingExpr = missingFacts.map((f) => `"${escapeSolrValue(f)}"`).join(" OR ");
+    branches.push(`dim_fact_type:(${missingExpr})`);
+  }
+  return `{!tag=${field}}(${branches.join(" OR ")})`;
+}
+
+/**
+ * Returns scope metadata for an active refinement chip when a filter is scoped to a subset
+ * of facts (or pins a coarser fact to a parent hierarchy level). Returns `null` if fully conformed.
+ */
+export function describeFilterScope(field, factMap, hierVal = null) {
+  if (!factMap || !Array.isArray(factMap.allFacts) || factMap.allFacts.length <= 1 || field === "dim_fact_type") {
+    return null;
+  }
+  if (hierVal && factMap.hierMaxDepth?.[field]) {
+    const slashIdx = hierVal.indexOf("/");
+    const selectedDepth = slashIdx > 0 ? parseInt(hierVal.slice(0, slashIdx), 10) : -1;
+    const segments = slashIdx > 0 ? hierVal.slice(slashIdx + 1).split("/") : [];
+    const depthMap = factMap.hierMaxDepth[field];
+    const pinnedFacts = [];
+    let parentLabel = "";
+    for (const fact of factMap.allFacts) {
+      const maxD = depthMap[fact];
+      if (maxD !== undefined && maxD < selectedDepth) {
+        pinnedFacts.push(fact);
+        parentLabel = segments.slice(0, maxD + 1).join(" › ");
+      }
+    }
+    if (pinnedFacts.length > 0) {
+      return { kind: "hier_pinned", facts: pinnedFacts, parentLabel };
+    }
+  }
+  const owners = factMap.fieldOwners?.[field];
+  if (owners && owners.length > 0 && owners.length < factMap.allFacts.length) {
+    return { kind: "fact_subset", facts: owners };
+  }
+  return null;
+}
+
+function buildFilterQueries(dashboard, state, factMap = null) {
   const fq = [];
 
   for (const df of dashboard.curation?.default_filters || []) {
@@ -148,12 +286,12 @@ function buildFilterQueries(dashboard, state) {
     const fDef = (dashboard.facets || []).find((f) => f.field === field);
     const joinOp = fDef?.multi_select === "AND" ? " AND " : " OR ";
     const expr = values.map((v) => `"${escapeSolrValue(v)}"`).join(joinOp);
-    fq.push(`{!tag=${field}}${field}:(${expr})`);
+    fq.push(wrapScopedFq(field, `${field}:(${expr})`, factMap));
   }
 
   for (const [field, pathVal] of Object.entries(state.hierFilter || {})) {
     if (!pathVal) continue;
-    fq.push(`{!tag=${field}}${field}:"${escapeSolrValue(pathVal)}"`);
+    fq.push(buildHierarchyFq(field, pathVal, factMap));
   }
 
   for (const [field, range] of Object.entries(state.rangeFilters || {})) {
@@ -161,7 +299,7 @@ function buildFilterQueries(dashboard, state) {
     const startBound = range.start !== "" && range.start !== null && range.start !== undefined ? range.start : "*";
     const endBound = range.end !== "" && range.end !== null && range.end !== undefined ? range.end : "*";
     const closeBracket = range.inclusive || endBound === "*" ? "]" : "}";
-    fq.push(`{!tag=${field}}${field}:[${startBound} TO ${endBound}${closeBracket}`);
+    fq.push(wrapScopedFq(field, `${field}:[${startBound} TO ${endBound}${closeBracket}`, factMap));
   }
 
   if (state.rollup && dashboard.default_rollup?.field) {
@@ -183,32 +321,40 @@ export function hasActiveNavigationFilters(state) {
   );
 }
 
-export function compileSolrQuery(dashboard, state, schemaFields = []) {
-  const fq = buildFilterQueries(dashboard, state);
+export function compileSolrQuery(dashboard, state, schemaFields = [], factMap = null) {
+  const fq = buildFilterQueries(dashboard, state, factMap);
   const facet = {};
   const derivedMap = {};
   const isFiltered = hasActiveNavigationFilters(state);
 
   // 2. Global KPIs + optional unfiltered baseline for "% of total" share badges
   const baselineFacets = {};
+  let needsBaseline = false;
   for (const kpi of dashboard.kpis || []) {
-    if (kpi.expr && kpi.expr !== "count()") {
-      const solrExpr = normalizeSolrExpr(kpi.expr);
-      facet[`kpi_${kpi.id}`] = solrExpr;
-      if (isFiltered && /^sum\(/i.test(solrExpr.trim())) {
-        baselineFacets[`kpi_${kpi.id}`] = solrExpr;
+    if (kpi.expr) {
+      const compiled = compileMetricExpr(kpi.expr);
+      if (compiled.kind === "global_count") {
+        if (isFiltered) needsBaseline = true;
+      } else {
+        facet[`kpi_${kpi.id}`] = compiled.solrFacet;
+        if (isFiltered && compiled.isAdditive) {
+          baselineFacets[`kpi_${kpi.id}`] = compiled.solrFacet;
+          needsBaseline = true;
+        }
       }
     } else if (kpi.derived) {
       const parsed = parseDerivedExpr(kpi.derived);
       if (parsed) {
         derivedMap[kpi.id] = parsed;
-        if (parsed.left !== "count()") facet[`kpi_${kpi.id}__l`] = normalizeSolrExpr(parsed.left);
-        if (parsed.right !== "count()") facet[`kpi_${kpi.id}__r`] = normalizeSolrExpr(parsed.right);
+        const leftC = compileMetricExpr(parsed.left);
+        const rightC = compileMetricExpr(parsed.right);
+        if (leftC.kind !== "global_count") facet[`kpi_${kpi.id}__l`] = leftC.solrFacet;
+        if (rightC.kind !== "global_count") facet[`kpi_${kpi.id}__r`] = rightC.solrFacet;
       }
     }
   }
 
-  if (isFiltered && (dashboard.kpis || []).some((k) => k.expr === "count()" || /^sum\(/i.test(k.expr || ""))) {
+  if (isFiltered && needsBaseline) {
     const baseFq = (dashboard.curation?.default_filters || []).filter(Boolean);
     if (state.rollup && dashboard.default_rollup?.field) {
       const rSort = dashboard.default_rollup.sort ? ` sort='${dashboard.default_rollup.sort}'` : "";
@@ -227,10 +373,12 @@ export function compileSolrQuery(dashboard, state, schemaFields = []) {
     const key = `f_${f.field}`;
     const fType = f.type || "terms";
     const multiSelect = f.multi_select || (fType === "hierarchy" ? "AND" : "OR");
-    const subFacet = f.metric ? { m: normalizeSolrExpr(f.metric) } : undefined;
+    const metricCompiled = f.metric ? compileMetricExpr(f.metric) : null;
+    const subFacet = metricCompiled && metricCompiled.kind !== "global_count" ? { m: metricCompiled.solrFacet } : undefined;
     const excludeTag = multiSelect === "OR" || fType === "range" || fType === "date_range" ? f.field : null;
     const activeSort = state.facetSorts?.[f.field] || f.sort_by || (f.metric ? "metric_desc" : "count_desc");
-    const sortClause = f.metric && activeSort === "metric_desc" ? "m desc" : "count desc";
+    const canSortByMetric = metricCompiled && metricCompiled.kind === "scalar";
+    const sortClause = canSortByMetric && activeSort === "metric_desc" ? "m desc" : "count desc";
     const limit = state.facetLimits?.[f.field] || f.limit || 15;
 
     if (fType === "hierarchy") {
@@ -287,18 +435,20 @@ export function compileSolrQuery(dashboard, state, schemaFields = []) {
     const key = `c_${ch.id}`;
     const subFacet = {};
     for (const m of ch.metrics || []) {
-      if (m.expr && m.expr !== "count()") subFacet[m.id] = normalizeSolrExpr(m.expr);
+      const compiled = compileMetricExpr(m.expr);
+      if (compiled.kind !== "global_count") subFacet[m.id] = compiled.solrFacet;
     }
     const isStacked = (ch.type === "stacked_bar" || ch.type === "stacked_area") && ch.stack_by?.field;
     if (isStacked) {
       const primaryM = ch.metrics?.[0];
-      const stackSub = primaryM?.expr && primaryM.expr !== "count()" ? { v: normalizeSolrExpr(primaryM.expr) } : undefined;
+      const primaryC = primaryM ? compileMetricExpr(primaryM.expr) : null;
+      const stackSub = primaryC && primaryC.kind !== "global_count" ? { v: primaryC.solrFacet } : undefined;
       subFacet.__stack = {
         type: "terms",
         field: ch.stack_by.field,
         limit: ch.stack_by.limit || 6,
         mincount: 1,
-        sort: stackSub ? "v desc" : "count desc",
+        sort: primaryC?.kind === "scalar" ? "v desc" : "count desc",
         ...(stackSub ? { facet: stackSub } : {}),
       };
     }
@@ -334,16 +484,20 @@ export function compileSolrQuery(dashboard, state, schemaFields = []) {
   for (const pv of dashboard.pivots || []) {
     const key = `p_${pv.id}`;
     const cellMetrics = {};
+    let primarySortableId = null;
     for (const m of pv.metrics || []) {
-      if (m.expr && m.expr !== "count()") cellMetrics[m.id] = normalizeSolrExpr(m.expr);
+      const compiled = compileMetricExpr(m.expr);
+      if (compiled.kind !== "global_count") {
+        cellMetrics[m.id] = compiled.solrFacet;
+        if (!primarySortableId && compiled.kind === "scalar") primarySortableId = m.id;
+      }
     }
-    const primaryMetricId = (pv.metrics || []).find((m) => m.expr && m.expr !== "count()")?.id;
     facet[key] = {
       type: "terms",
       field: pv.rows.field,
       limit: pv.rows.limit || 10,
       mincount: 1,
-      sort: primaryMetricId ? `${primaryMetricId} desc` : "count desc",
+      sort: primarySortableId ? `${primarySortableId} desc` : "count desc",
       facet: {
         ...cellMetrics,
         cols: {
@@ -351,7 +505,7 @@ export function compileSolrQuery(dashboard, state, schemaFields = []) {
           field: pv.cols.field,
           limit: pv.cols.limit || 8,
           mincount: 1,
-          sort: primaryMetricId ? `${primaryMetricId} desc` : "count desc",
+          sort: primarySortableId ? `${primarySortableId} desc` : "count desc",
           facet: cellMetrics,
         },
       },
@@ -430,8 +584,8 @@ export function compileTypeaheadQuery(dashboard, term, schemaFields = []) {
   };
 }
 
-export function buildCsvExportParams(dashboard, state, maxRows = 50000, schemaFields = []) {
-  const fq = buildFilterQueries(dashboard, state);
+export function buildCsvExportParams(dashboard, state, maxRows = 50000, schemaFields = [], factMap = null) {
+  const fq = buildFilterQueries(dashboard, state, factMap);
   const searchQuery = buildSearchQuery(state.q, dashboard.curation?.synonyms);
   const cols = (dashboard.records_table?.columns || []).map((c) => c.field);
 
@@ -462,18 +616,20 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null, form
   const kpis = (dashboard.kpis || []).map((kpi) => {
     let value;
     let baselineValue = null;
-    if (kpi.expr === "count()") {
-      value = numFound;
-      if (baselineRaw) baselineValue = baselineRaw.count ?? null;
-    } else if (kpi.expr) {
-      value = facetsRaw[`kpi_${kpi.id}`] ?? 0;
-      if (baselineRaw && baselineRaw[`kpi_${kpi.id}`] !== undefined) {
-        baselineValue = baselineRaw[`kpi_${kpi.id}`];
+    if (kpi.expr) {
+      if (isGlobalCountExpr(kpi.expr)) {
+        value = numFound;
+        if (baselineRaw) baselineValue = baselineRaw.count ?? null;
+      } else {
+        value = readMetricVal(facetsRaw[`kpi_${kpi.id}`]);
+        if (baselineRaw && baselineRaw[`kpi_${kpi.id}`] !== undefined) {
+          baselineValue = readMetricVal(baselineRaw[`kpi_${kpi.id}`]);
+        }
       }
     } else if (kpi.derived && derivedMap[kpi.id]) {
       const d = derivedMap[kpi.id];
-      const leftVal = d.left === "count()" ? numFound : facetsRaw[`kpi_${kpi.id}__l`];
-      const rightVal = d.right === "count()" ? numFound : facetsRaw[`kpi_${kpi.id}__r`];
+      const leftVal = isGlobalCountExpr(d.left) ? numFound : readMetricVal(facetsRaw[`kpi_${kpi.id}__l`]);
+      const rightVal = isGlobalCountExpr(d.right) ? numFound : readMetricVal(facetsRaw[`kpi_${kpi.id}__r`]);
       value = evalDerived(d, leftVal, rightVal);
     }
     const shareOfTotal =
@@ -504,7 +660,7 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null, form
         val: b.val,
         label,
         count: b.count,
-        metricVal: b.m ?? null,
+        metricVal: b.m !== undefined ? readMetricVal(b.m) : null,
       };
     });
     if (searchNeedle) {
@@ -528,7 +684,7 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null, form
       const label = ch.facet?.type === "date_range" ? String(b.val).slice(0, 7) : String(b.val);
       const metrics = {};
       for (const m of ch.metrics || []) {
-        metrics[m.id] = m.expr === "count()" ? b.count : (b[m.id] ?? 0);
+        metrics[m.id] = isGlobalCountExpr(m.expr) ? b.count : readMetricVal(b[m.id]);
       }
       const stackValues = {};
       for (const sb of b.__stack?.buckets || []) {
@@ -537,7 +693,7 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null, form
           seriesSeen.add(sName);
           seriesOrder.push(sName);
         }
-        stackValues[sName] = sb.v !== undefined ? sb.v : sb.count;
+        stackValues[sName] = sb.v !== undefined ? readMetricVal(sb.v) : sb.count;
       }
       return { val: b.val, label, count: b.count, metrics, stackValues };
     });
@@ -554,7 +710,7 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null, form
     const rows = rowBuckets.map((rb) => {
       const rowMetrics = {};
       for (const m of pv.metrics || []) {
-        rowMetrics[m.id] = m.expr === "count()" ? rb.count : (rb[m.id] ?? 0);
+        rowMetrics[m.id] = isGlobalCountExpr(m.expr) ? rb.count : readMetricVal(rb[m.id]);
       }
       const cells = {};
       for (const cb of rb.cols?.buckets || []) {
@@ -565,7 +721,7 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null, form
         }
         const cm = {};
         for (const m of pv.metrics || []) {
-          cm[m.id] = m.expr === "count()" ? cb.count : (cb[m.id] ?? 0);
+          cm[m.id] = isGlobalCountExpr(m.expr) ? cb.count : readMetricVal(cb[m.id]);
         }
         cells[colVal] = { count: cb.count, metrics: cm };
       }

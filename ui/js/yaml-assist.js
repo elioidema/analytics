@@ -20,7 +20,7 @@ export const DASHBOARD_ENUMS = {
 };
 
 export const FLOW_ENUMS = {
-  mode: ["replace", "swap", "upsert"],
+  mode: ["replace", "replace_fact", "swap", "upsert"],
   boolean: ["true", "false"],
   charset: ["UTF-8", "ISO-8859-1", "Windows-1252"],
   delimiter: [",", ";", "\\t", "|"],
@@ -35,7 +35,7 @@ const FILTER_MAP_KEYS = new Set(["filters", "hierFilter", "rangeFilters"]);
 const NUM_AGG_FUNCS = new Set(["sum", "avg", "min", "max", "percentile"]);
 const DISTINCT_AGG_FUNCS = new Set(["distinct", "count_distinct", "exact_distinct", "hll", "unique"]);
 const AGG_CALL_BEFORE_CURSOR_RE =
-  /(?:^|[^A-Za-z0-9_])(sum|avg|min|max|percentile|distinct|count_distinct|exact_distinct|hll|unique)\(\s*([A-Za-z0-9_]*)$/i;
+  /(?:^|[^A-Za-z0-9_])(count|sum|avg|min|max|percentile|distinct|count_distinct|exact_distinct|hll|unique)\(\s*([A-Za-z0-9_]*)$/i;
 
 /**
  * Strip inline `# comment` outside quotes, returning the index where the comment starts (or line.length).
@@ -795,8 +795,11 @@ export function getYamlAutocompleteContext(text, cursorPos, target = null, schem
             ? ["num"]
             : DISTINCT_AGG_FUNCS.has(fnName)
               ? ["dim", "key", "hier"]
-              : [];
-          return buildFieldResult(`${parsed.key} (${fnName})`, fullToken, tokenStart, tokenEnd, pref);
+              : fnName === "count"
+                ? ["key", "num", "dim"]
+                : [];
+          const extras = fnName === "count" ? [{ name: "1", group: "key", type: "global count" }] : [];
+          return buildFieldResult(`${parsed.key} (${fnName})`, fullToken, tokenStart, tokenEnd, pref, extras);
         }
       }
     }

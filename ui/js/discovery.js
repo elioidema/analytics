@@ -71,11 +71,31 @@ export async function loadEngineConfig() {
   }
 }
 
-export async function loadFlowYaml(project) {
-  const url = `/projects/${encodeURIComponent(project)}/flow/flow.yaml`;
+export async function listFlowFiles(project) {
+  try {
+    const dirResp = await fetch(`/projects/${encodeURIComponent(project)}/flow/`, { cache: "no-store" });
+    if (dirResp.ok) {
+      const html = await dirResp.text();
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const files = new Set();
+      for (const a of doc.querySelectorAll("a[href]")) {
+        const rawHref = a.getAttribute("href") || "";
+        const fileName = decodeURIComponent(rawHref.split("/").filter(Boolean).pop() || "");
+        if (/\.ya?ml$/i.test(fileName)) files.add(fileName);
+      }
+      if (files.size > 0) return Array.from(files).sort();
+    }
+  } catch {
+    // Fallback below
+  }
+  return ["flow.yaml"];
+}
+
+export async function loadFlowYaml(project, fileName = "flow.yaml") {
+  const url = `/projects/${encodeURIComponent(project)}/flow/${encodeURIComponent(fileName)}`;
   const resp = await fetch(url, { cache: "no-store" });
   if (!resp.ok) {
-    throw new Error(`Could not load flow/flow.yaml for '${project}' (HTTP ${resp.status})`);
+    throw new Error(`Could not load flow/${fileName} for '${project}' (HTTP ${resp.status})`);
   }
   return await resp.text();
 }
@@ -98,4 +118,83 @@ export async function listSchemaFields(project) {
       return { name, type: info?.type || "string", group };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Auto-discovers per-fact field ownership and hierarchy max depths for multi-fact projects
+ * (cores containing `dim_fact_type`). Returns `null` immediately for single-fact projects.
+ */
+export async function discoverFactFieldMap(project, schemaFields = []) {
+  const hasFactType = (schemaFields || []).some((f) => f.name === "dim_fact_type");
+  if (!hasFactType) return null;
+
+  const candidateFields = (schemaFields || [])
+    .map((f) => f.name)
+    .filter((name) => name !== "dim_fact_type" && name !== "id" && !name.startsWith("_"));
+
+  const subFacet = {};
+  const hierFields = [];
+  for (const field of candidateFields) {
+    subFacet[`has__${field}`] = { type: "query", q: `${field}:[* TO *]` };
+    if (field.startsWith("hier_")) {
+      hierFields.push(field);
+      for (let d = 0; d <= 5; d++) {
+        subFacet[`hd__${field}__${d}`] = { type: "query", q: `${field}:${d}/*` };
+      }
+    }
+  }
+
+  try {
+    const resp = await fetch(`/solr/${encodeURIComponent(project)}/query`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: "*:*",
+        limit: 0,
+        facet: {
+          facts: {
+            type: "terms",
+            field: "dim_fact_type",
+            limit: 50,
+            mincount: 1,
+            facet: subFacet,
+          },
+        },
+      }),
+    });
+    if (!resp.ok) return null;
+    const raw = await resp.json();
+    const buckets = raw?.facets?.facts?.buckets || [];
+    if (buckets.length <= 1) return null;
+
+    const allFacts = buckets.map((b) => String(b.val));
+    const fieldOwners = {};
+    const hierMaxDepth = {};
+
+    for (const field of candidateFields) {
+      const owners = [];
+      for (const b of buckets) {
+        if ((b[`has__${field}`]?.count ?? 0) > 0) {
+          owners.push(String(b.val));
+        }
+      }
+      if (owners.length > 0) fieldOwners[field] = owners;
+    }
+
+    for (const hf of hierFields) {
+      const depths = {};
+      for (const b of buckets) {
+        let maxD = -1;
+        for (let d = 0; d <= 5; d++) {
+          if ((b[`hd__${hf}__${d}`]?.count ?? 0) > 0) maxD = d;
+        }
+        if (maxD >= 0) depths[String(b.val)] = maxD;
+      }
+      if (Object.keys(depths).length > 0) hierMaxDepth[hf] = depths;
+    }
+
+    return { allFacts, fieldOwners, hierMaxDepth };
+  } catch {
+    return null;
+  }
 }

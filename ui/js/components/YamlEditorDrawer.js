@@ -396,7 +396,8 @@ export function YamlEditorDrawer({
   const getSavePayload = () => {
     if (target.mode === "flow") {
       parseYamlText(text);
-      return { filename: "flow.yaml", content: text, handleKey: `${project}::flow.yaml` };
+      const flowName = target.fileName || "flow.yaml";
+      return { filename: flowName, content: text, handleKey: `${project}::${flowName}` };
     }
     const nextDash = buildFullDashboardFromEditor(text);
     const outName = dashFile && dashFile.toLowerCase().endsWith(".json")
@@ -501,7 +502,7 @@ export function YamlEditorDrawer({
             </div>
             <div class="drawer-subtitle">
               ${target.mode === "flow"
-                ? `projects/${project}/flow/flow.yaml`
+                ? `projects/${project}/flow/${target.fileName || "flow.yaml"}`
                 : `projects/${project}/dashboards/${dashFile}`}
             </div>
           </div>

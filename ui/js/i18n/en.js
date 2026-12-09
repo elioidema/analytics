@@ -47,6 +47,8 @@ export default {
   "filters.active": "Active Refinements:",
   "filters.searchChip": "Search: \"{q}\"",
   "filters.clearAll": "Clear All",
+  "filters.scopeFactSubset": "Applies to: {facts}",
+  "filters.scopeHierPinned": "{facts} kept at parent level: {parent}",
 
   // Presets
   "presets.label": "Presets:",
@@ -87,7 +89,7 @@ export default {
   // YAML Editor Drawer
   "drawer.defaultTitle": "YAML Editor",
   "drawer.fullDashboardTitle": "Full Dashboard ({file})",
-  "drawer.datasetTitle": "Dataset Mapping (flow.yaml)",
+  "drawer.datasetTitle": "Dataset Mapping ({file})",
   "drawer.kpisTitle": "KPIs Block",
   "drawer.recordsTableTitle": "Records Table",
   "drawer.facetTitle": "Facet: {name}",

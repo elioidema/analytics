@@ -135,7 +135,7 @@ test("autocomplete supports component mode, flow.yaml mode, and ignores free-tex
   // flow.yaml mode
   const flowYaml = "mode: swap\nskip_bad_rows: false\ncsv:\n  delimiter: \",\"\n";
   const ctxFlowMode = getYamlAutocompleteContext(flowYaml, flowYaml.indexOf("swap") + 2, { mode: "flow" });
-  assert.deepEqual(ctxFlowMode.options, ["replace", "swap", "upsert"]);
+  assert.deepEqual(ctxFlowMode.options, ["replace", "replace_fact", "swap", "upsert"]);
 
   const ctxFlowBool = getYamlAutocompleteContext(flowYaml, flowYaml.indexOf("false") + 2, { mode: "flow" });
   assert.deepEqual(ctxFlowBool.options, ["true", "false"]);
@@ -471,8 +471,12 @@ test("autocomplete suggests indexed fields for field:, fields: arrays/lists, exp
   assert.deepEqual(ctxDerivedSecond.options, ["num_revenue"]);
   assert.ok(applyYamlAutocomplete(yaml, ctxDerivedSecond, "num_revenue").nextText.includes('derived: "sum(num_price) / sum(num_revenue)"'));
 
-  // `count()` takes no field -> null
-  assert.equal(getYamlAutocompleteContext(yaml, yaml.indexOf("count()") + "count(".length, target, schemaFields), null);
+  // `count()` suggests `1` (global count) and indexed fields for non-null field counting
+  const ctxCount = getYamlAutocompleteContext(yaml, yaml.indexOf("count()") + "count(".length, target, schemaFields);
+  assert.ok(ctxCount);
+  assert.equal(ctxCount.kind, "field");
+  assert.equal(ctxCount.options[0], "1");
+  assert.ok(ctxCount.options.includes("num_revenue"));
 
   // Empty `metric: "sum()"` shows all fields with `num` first
   const ctxEmptySum = getYamlAutocompleteContext(yaml, yaml.indexOf('metric: "sum()"') + 'metric: "sum('.length, target, schemaFields);

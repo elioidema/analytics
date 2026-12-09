@@ -1,5 +1,14 @@
 import { html, render, useState, useEffect, useCallback, useMemo, useRef } from "../vendor/htm-preact.mjs";
-import { listProjects, listDashboards, loadDashboard, loadEngineConfig, loadFlowYaml, listSchemaFields } from "./discovery.js";
+import {
+  listProjects,
+  listDashboards,
+  loadDashboard,
+  loadEngineConfig,
+  listFlowFiles,
+  loadFlowYaml,
+  listSchemaFields,
+  discoverFactFieldMap,
+} from "./discovery.js";
 import { readUrlState, writeUrlState, shouldLoadDashboard, resolveDashboardSelection } from "./state.js";
 import {
   createInitialState,
@@ -7,6 +16,7 @@ import {
   compileTypeaheadQuery,
   buildCsvExportParams,
   parseSolrResponse,
+  describeFilterScope,
 } from "./solr-compiler.js";
 import { formatValue, getFormatOptions } from "./metrics.js";
 import {
@@ -143,8 +153,12 @@ function App() {
   const toolsMenuRef = useRef(null);
   const presetInputRef = useRef(null);
   const presetNoticeTimer = useRef(null);
+  const [flowFiles, setFlowFiles] = useState(["flow.yaml"]);
+  const [factMap, setFactMap] = useState(null);
   const schemaFieldsRef = useRef([]);
   schemaFieldsRef.current = schemaFields;
+  const factMapRef = useRef(null);
+  factMapRef.current = factMap;
 
   // 1. Load engine defaults & discover projects from Solr cores on startup (honoring ?p= from URL)
   useEffect(() => {
@@ -169,18 +183,27 @@ function App() {
     setIsDirty(false);
     setNavState(null);
     setResult(null);
+    setFactMap(null);
+    setFlowFiles(["flow.yaml"]);
     setEditorTarget(null);
     setSuggestions(null);
   }, []);
 
-  // 2. Discover dashboards, flow.yaml, and indexed schema fields whenever project changes
+  // 2. Discover dashboards, flow YAML files, indexed schema fields, and multi-fact field map
   useEffect(() => {
     if (!project) return;
     let cancelled = false;
     setError(null);
     setFlowError(null);
-    loadFlowYaml(project)
-      .then((txt) => { if (!cancelled) setFlowYamlText(txt); })
+    listFlowFiles(project)
+      .then((files) => {
+        if (cancelled) return;
+        setFlowFiles(files);
+        const primaryFlow = files.includes("flow.yaml") ? "flow.yaml" : files[0];
+        return loadFlowYaml(project, primaryFlow).then((txt) => {
+          if (!cancelled) setFlowYamlText(txt);
+        });
+      })
       .catch((e) => {
         if (!cancelled) {
           setFlowYamlText("");
@@ -188,8 +211,19 @@ function App() {
         }
       });
     listSchemaFields(project)
-      .then((fields) => { if (!cancelled) setSchemaFields(fields); })
-      .catch(() => { if (!cancelled) setSchemaFields([]); });
+      .then((fields) => {
+        if (cancelled) return;
+        setSchemaFields(fields);
+        return discoverFactFieldMap(project, fields).then((fm) => {
+          if (!cancelled) setFactMap(fm);
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSchemaFields([]);
+          setFactMap(null);
+        }
+      });
 
     listDashboards(project)
       .then((files) => {
@@ -317,7 +351,7 @@ function App() {
     writeUrlState(project, dashFile, navState, false);
 
     const controller = new AbortController();
-    const { solrPayload, derivedMap } = compileSolrQuery(dashboard, navState, schemaFieldsRef.current);
+    const { solrPayload, derivedMap } = compileSolrQuery(dashboard, navState, schemaFieldsRef.current, factMap);
     setLastPayload(solrPayload);
     setLoading(true);
     setError(null);
@@ -349,7 +383,7 @@ function App() {
       });
 
     return () => controller.abort();
-  }, [project, dashFile, dashboard, navState, formatOpts]);
+  }, [project, dashFile, dashboard, navState, formatOpts, factMap]);
 
   const toggleTerm = useCallback((field, val) => {
     setNavState((prev) => {
@@ -650,7 +684,7 @@ function App() {
     if (!project || !dashboard || !navState || exporting) return;
     setExporting(true);
     try {
-      const form = buildCsvExportParams(dashboard, navState, 50000, schemaFieldsRef.current);
+      const form = buildCsvExportParams(dashboard, navState, 50000, schemaFieldsRef.current, factMapRef.current);
       const resp = await fetch(`/solr/${encodeURIComponent(project)}/select`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -861,20 +895,25 @@ function App() {
                     ${isDirty && html`<span class="menu-badge-dirty">${t("topbar.unsaved")}</span>`}
                   </button>
                 `}
-                ${project && html`
+                ${project && flowFiles.map((fName) => html`
                   <button
+                    key=${fName}
                     type="button"
                     class="topbar-menu-item"
                     role="menuitem"
                     onClick=${() => {
                       setShowToolsMenu(false);
-                      setEditorTarget({ mode: "flow", title: t("drawer.datasetTitle") });
+                      setFlowError(null);
+                      loadFlowYaml(project, fName)
+                        .then((txt) => setFlowYamlText(txt))
+                        .catch((e) => { setFlowYamlText(""); setFlowError(e.message); });
+                      setEditorTarget({ mode: "flow", fileName: fName, title: t("drawer.datasetTitle", { file: fName }) });
                     }}
                   >
                     <span>${t("topbar.datasetYaml")}</span>
-                    <span class="menu-meta">flow.yaml</span>
+                    <span class="menu-meta">${fName}</span>
                   </button>
-                `}
+                `)}
                 <div class="topbar-menu-sep"></div>
                 <div class="topbar-menu-row">
                   <span>${t("topbar.language")}</span>
@@ -1107,25 +1146,44 @@ function App() {
                   <button onClick=${() => { setSearchDraft(""); setNavState((p) => ({ ...p, q: "", page: 0 })); }}>×</button>
                 </span>
               `}
-              ${Object.entries(navState.hierFilter).map(([field, val]) => html`
-                <span class="chip">
-                  ${getFieldLabel(dashboard, field)}: ${val.slice(val.indexOf("/") + 1).replace(/\//g, " › ")}
-                  <button onClick=${() => setHierarchy(field, null)}>×</button>
-                </span>
-              `)}
-              ${Object.entries(navState.filters).flatMap(([field, vals]) =>
-                vals.map((v) => html`
-                  <span class="chip">
+              ${Object.entries(navState.hierFilter).map(([field, val]) => {
+                const scope = describeFilterScope(field, factMap, val);
+                const scopeTip = scope?.kind === "hier_pinned"
+                  ? t("filters.scopeHierPinned", { facts: scope.facts.join(", "), parent: scope.parentLabel })
+                  : scope?.kind === "fact_subset"
+                    ? t("filters.scopeFactSubset", { facts: scope.facts.join(", ") })
+                    : "";
+                return html`
+                  <span class="chip" title=${scopeTip || undefined}>
+                    ${getFieldLabel(dashboard, field)}: ${val.slice(val.indexOf("/") + 1).replace(/\//g, " › ")}
+                    ${scope && html`<span style="opacity:0.75;font-size:10.5px;">(${scope.kind === "hier_pinned" ? `${scope.facts.join(",")}: ${scope.parentLabel}` : scope.facts.join(",")})</span>`}
+                    <button onClick=${() => setHierarchy(field, null)}>×</button>
+                  </span>
+                `;
+              })}
+              ${Object.entries(navState.filters).flatMap(([field, vals]) => {
+                const scope = describeFilterScope(field, factMap);
+                const scopeTip = scope?.kind === "fact_subset"
+                  ? t("filters.scopeFactSubset", { facts: scope.facts.join(", ") })
+                  : "";
+                return vals.map((v) => html`
+                  <span class="chip" title=${scopeTip || undefined}>
                     ${getFieldLabel(dashboard, field)}: ${v}
+                    ${scope && html`<span style="opacity:0.75;font-size:10.5px;">(${scope.facts.join(",")})</span>`}
                     <button onClick=${() => toggleTerm(field, v)}>×</button>
                   </span>
-                `)
-              )}
+                `);
+              })}
               ${Object.entries(navState.rangeFilters).map(([field, r]) => {
                 const chipLabel = formatRangeChipLabel(dashboard, field, r, formatOpts, t);
+                const scope = describeFilterScope(field, factMap);
+                const scopeTip = scope?.kind === "fact_subset"
+                  ? t("filters.scopeFactSubset", { facts: scope.facts.join(", ") })
+                  : "";
                 return html`
-                  <span class="chip">
+                  <span class="chip" title=${scopeTip || undefined}>
                     ${getFieldLabel(dashboard, field)}: ${chipLabel}
+                    ${scope && html`<span style="opacity:0.75;font-size:10.5px;">(${scope.facts.join(",")})</span>`}
                     <button onClick=${() => toggleRange(field, r.start, r.end, r.label)}>×</button>
                   </span>
                 `;

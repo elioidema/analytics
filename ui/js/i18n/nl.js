@@ -47,6 +47,8 @@ export default {
   "filters.active": "Actieve filters:",
   "filters.searchChip": "Zoekopdracht: \"{q}\"",
   "filters.clearAll": "Alles wissen",
+  "filters.scopeFactSubset": "Geldt voor: {facts}",
+  "filters.scopeHierPinned": "{facts} blijft op bovenliggend niveau: {parent}",
 
   // Presets
   "presets.label": "Voorinstellingen:",
@@ -87,7 +89,7 @@ export default {
   // YAML Editor Drawer
   "drawer.defaultTitle": "YAML-editor",
   "drawer.fullDashboardTitle": "Volledig dashboard ({file})",
-  "drawer.datasetTitle": "Datasetkoppeling (flow.yaml)",
+  "drawer.datasetTitle": "Datasetkoppeling ({file})",
   "drawer.kpisTitle": "KPI-blok",
   "drawer.recordsTableTitle": "Recordtabel",
   "drawer.facetTitle": "Filter: {name}",

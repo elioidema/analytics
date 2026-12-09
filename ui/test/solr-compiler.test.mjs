@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeSolrExpr,
+  compileMetricExpr,
+  describeFilterScope,
   resolveSearchFields,
   buildSearchQuery,
   createInitialState,
@@ -268,4 +270,143 @@ test("compileSolrQuery and buildCsvExportParams apply schema txt_* qf and partia
   const csvParams = buildCsvExportParams(sampleDashboard, state, 100, schemaFields);
   assert.equal(csvParams.get("q"), "(postgr^2 OR postgr*)");
   assert.equal(csvParams.get("qf"), solrPayload.params.qf);
+});
+
+test("count(), count(1), and count(<field>) compile to native Solr facets and parse cleanly", () => {
+  assert.equal(compileMetricExpr("count()").kind, "global_count");
+  assert.equal(compileMetricExpr("count(1)").kind, "global_count");
+  assert.deepEqual(compileMetricExpr("count(num_actual)"), {
+    kind: "scalar",
+    solrFacet: "countvals(num_actual)",
+    isAdditive: true,
+  });
+  assert.deepEqual(compileMetricExpr("count(txt_description)"), {
+    kind: "query_count",
+    solrFacet: { type: "query", q: "txt_description:[* TO *]" },
+    isAdditive: true,
+  });
+
+  const finDash = {
+    id: "fin",
+    kpis: [
+      { id: "all_docs", label: "All", expr: "count(1)", format: "integer" },
+      { id: "tx_cnt", label: "Transactions", expr: "count(num_actual)", format: "integer" },
+      { id: "memo_cnt", label: "With Memo", expr: "count(txt_description)", format: "integer" },
+      { id: "avg_tx", label: "Avg Tx", derived: "sum(num_actual) / count(num_actual)", format: "currency" },
+    ],
+    facets: [],
+    charts: [
+      {
+        id: "by_dept",
+        type: "bar",
+        facet: { field: "dim_department", type: "terms", limit: 5 },
+        metrics: [
+          { id: "actuals", expr: "sum(num_actual)", format: "currency" },
+          { id: "tx_cnt", expr: "count(num_actual)", format: "integer" },
+        ],
+      },
+    ],
+    pivots: [],
+    records_table: { columns: [] },
+  };
+
+  const state = createInitialState(finDash, { filters: { dim_entity: ["EU BV"] } });
+  const { solrPayload, derivedMap } = compileSolrQuery(finDash, state);
+
+  assert.equal(solrPayload.facet.kpi_all_docs, undefined);
+  assert.equal(solrPayload.facet.kpi_tx_cnt, "countvals(num_actual)");
+  assert.deepEqual(solrPayload.facet.kpi_memo_cnt, { type: "query", q: "txt_description:[* TO *]" });
+  assert.equal(solrPayload.facet.kpi_avg_tx__l, "sum(num_actual)");
+  assert.equal(solrPayload.facet.kpi_avg_tx__r, "countvals(num_actual)");
+  assert.equal(solrPayload.facet.__baseline.facet.kpi_tx_cnt, "countvals(num_actual)");
+  assert.equal(solrPayload.facet.c_by_dept.facet.tx_cnt, "countvals(num_actual)");
+
+  const parsed = parseSolrResponse(
+    finDash,
+    {
+      response: { numFound: 120, docs: [] },
+      facets: {
+        kpi_tx_cnt: 100,
+        kpi_memo_cnt: { count: 95 },
+        kpi_avg_tx__l: 25000,
+        kpi_avg_tx__r: 100,
+        __baseline: { count: 240, kpi_tx_cnt: 200, kpi_memo_cnt: { count: 190 } },
+        c_by_dept: { buckets: [{ val: "Engineering", count: 60, actuals: 15000, tx_cnt: 50 }] },
+      },
+    },
+    derivedMap,
+    state,
+    { currency: "EUR", locale: "en-US" }
+  );
+
+  assert.equal(parsed.kpis[0].value, 120);
+  assert.equal(parsed.kpis[0].shareOfTotal, 0.5);
+  assert.equal(parsed.kpis[1].value, 100);
+  assert.equal(parsed.kpis[1].shareOfTotal, 0.5);
+  assert.equal(parsed.kpis[2].value, 95);
+  assert.equal(parsed.kpis[3].value, 250);
+  assert.equal(parsed.charts[0].buckets[0].metrics.tx_cnt, 50);
+});
+
+test("multi-fact scoped filter rewriting and hierarchy ancestor fallback keep coarser facts at conformed grain", () => {
+  const factMap = {
+    allFacts: ["actuals", "budget"],
+    fieldOwners: {
+      dim_department: ["actuals", "budget"],
+      dim_entity: ["actuals", "budget"],
+      dt_month: ["actuals", "budget"],
+      dim_vendor: ["actuals"],
+      dt_day: ["actuals"],
+      dim_budget_version: ["budget"],
+      hier_org: ["actuals", "budget"],
+      hier_period: ["actuals", "budget"],
+    },
+    hierMaxDepth: {
+      hier_org: { actuals: 2, budget: 1 },
+      hier_period: { actuals: 3, budget: 2 },
+    },
+  };
+
+  const dash = {
+    id: "fin",
+    kpis: [],
+    facets: [
+      { field: "dim_department" },
+      { field: "dim_vendor" },
+      { field: "hier_org", type: "hierarchy" },
+      { field: "dt_day", type: "date_range" },
+    ],
+    charts: [],
+    pivots: [],
+    records_table: { columns: [] },
+  };
+
+  const state = createInitialState(dash, {
+    filters: { dim_department: ["Engineering"], dim_vendor: ["AWS"] },
+    hierFilter: { hier_org: "2/Technology/Engineering/Platform" },
+    rangeFilters: { dt_day: { start: "2026-04-01T00:00:00Z", end: "2026-04-30T23:59:59Z", inclusive: true } },
+  });
+
+  const { solrPayload } = compileSolrQuery(dash, state, [], factMap);
+  const fqs = solrPayload.params.fq;
+
+  assert.ok(fqs.includes('{!tag=dim_department}dim_department:("Engineering")'));
+  assert.ok(fqs.includes('{!tag=dim_vendor}(dim_vendor:("AWS") OR (*:* -dim_fact_type:("actuals")))'));
+  assert.ok(
+    fqs.includes('{!tag=dt_day}(dt_day:[2026-04-01T00:00:00Z TO 2026-04-30T23:59:59Z] OR (*:* -dim_fact_type:("actuals")))')
+  );
+  assert.ok(
+    fqs.includes(
+      '{!tag=hier_org}(hier_org:"2/Technology/Engineering/Platform" OR (dim_fact_type:("budget") AND hier_org:"1/Technology/Engineering"))'
+    )
+  );
+
+  assert.equal(describeFilterScope("dim_department", factMap), null);
+  assert.deepEqual(describeFilterScope("dim_vendor", factMap), { kind: "fact_subset", facts: ["actuals"] });
+  assert.deepEqual(describeFilterScope("hier_org", factMap, "2/Technology/Engineering/Platform"), {
+    kind: "hier_pinned",
+    facts: ["budget"],
+    parentLabel: "Technology › Engineering",
+  });
+  assert.equal(describeFilterScope("hier_org", factMap, "1/Technology/Engineering"), null);
 });
