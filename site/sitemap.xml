@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://facetda.sh/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://facetda.sh/assets/sales-explorer.png</image:loc>
+      <image:title>FacetDash Explorer — Faceted Search &amp; Analytics Workbench</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://facetda.sh/assets/finance-multifact.png</image:loc>
+      <image:title>FacetDash Multi-Fact Actuals vs. Monthly Budget Dashboard</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://facetda.sh/assets/wikimedia-live.png</image:loc>
+      <image:title>FacetDash Real-Time Wikimedia Live Edits Stream Dashboard</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://facetda.sh/assets/jdbc-store.png</image:loc>
+      <image:title>FacetDash Incremental SQL JDBC High-Watermark Music Store Dashboard</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://facetda.sh/assets/yaml-editor.png</image:loc>
+      <image:title>FacetDash In-Browser YAML Dashboard Editor with Contextual Autocomplete</image:title>
+    </image:image>
+  </url>
+</urlset>

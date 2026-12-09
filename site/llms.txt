@@ -1,0 +1,15 @@
+# FacetDash
+
+> Open-source, portable faceted search and real-time analytics workbench powered by Apache Solr 9.11 and a zero-build YAML dashboard UI. Runs in a single JDK 21 process with zero Docker, Node.js, or Python required.
+
+- Website: https://facetda.sh/
+- Repository: https://github.com/elioidema/facetdash
+- Releases: https://github.com/elioidema/facetdash/releases
+- Documentation: https://github.com/elioidema/facetdash#readme
+
+## Core Capabilities
+- **Portable Two-Folder Layout**: `engine/` (Apache Solr 9.11 + Jetty + Explorer UI + `flow` CLI) and `projects/` (data, ingestion YAML, dashboards) using relative paths.
+- **Multi-Source Ingestion (`flow` CLI)**: CSV, JSONL, SQL/JDBC (PostgreSQL, MySQL, Oracle, SQL Server, H2, DuckDB, SQLite with incremental `TIMESTAMP` high-watermarks and `${flow_dir}` paths), and live REST API / SSE streaming via JSONL-over-stdio (`--stdin`, `--stream`, `command:`).
+- **Multi-Fact (Mixed-Grain) Analytics**: Combine fact tables at different grains (e.g., daily transactions + monthly budgets) in one Solr core with shared `flow/hierarchies.yaml` (`calendar` + CSV `lookup`), fact-scoped filter rewriting, `count(<field>)`, and `mode: replace_fact` reloads.
+- **Interactive Dashboards in YAML**: Multi-select OR/AND facets, drill-down hierarchies, partial-word full-text search, `SUM`/`AVG`/`P95`/`distinct()`/ratios, SKU/invoice rollups, click-to-filter ECharts visualizations, 2D pivot heatmaps, English & Dutch UI localization, and an in-browser YAML editor with contextual autocomplete.
+- **Six Built-In Sample Projects**: `demo_retail` (5M benchmark), `demo_finance` (multi-fact actuals vs. budget), `demo_wikimedia_live` (live Wikimedia SSE stream), `demo_jdbc_store` (7-table H2 incremental SQL sync), `demo_helpdesk` (Dutch i18n + partial-word search), and `demo_website` (web traffic).

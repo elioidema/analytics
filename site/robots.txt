@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://facetda.sh/sitemap.xml
