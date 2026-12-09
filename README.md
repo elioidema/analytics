@@ -2,9 +2,11 @@
 
 A fast, lightweight, **copy-and-move** faceted search and analytics workbench — **powered by Apache Solr** and a **zero-build web UI**.
 
-Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live stream via JSONL-over-stdio**, declare dashboards in **YAML**, and explore millions of rows with multi-select filtering, real-time aggregations (`SUM`, `AVG`, `P95`, `DISTINCT`, `% of total`), interactive charts, 2D heatmaps, and an **in-browser live YAML editor** — **requiring only JDK 21**.
+Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live stream via JSONL-over-stdio**, declare dashboards in **YAML**, and explore millions of rows with multi-select filtering, partial-word full-text search, real-time aggregations (`SUM`, `AVG`, `P95`, `DISTINCT`, `% of total`), interactive charts, 2D heatmaps, and an **in-browser YAML editor with contextual autocomplete** — **requiring only JDK 21**.
 
-![FacetDash — Filtered view with Quick Views, KPI share badges, and interactive charts](docs/images/sales-explorer.png)
+**Website:** [facetda.sh](https://facetda.sh) · **Releases:** [GitHub Releases](https://github.com/elioidema/facetdash/releases)
+
+![FacetDash — Filtered view with Presets, KPI share badges, interactive charts, and cross-tab heatmap](docs/images/sales-explorer.png)
 
 ## Contents
 - [Why It's Simple](#why-its-simple)
@@ -12,52 +14,69 @@ Ingest data from **CSV, JSONL, SQL databases (JDBC), or any Web API / live strea
 - [Portable Two-Folder Architecture](#portable-two-folder-architecture)
 - [Interactive Exploration & Live YAML Editing](#interactive-exploration--live-yaml-editing)
 - [Loading Data & the `flow` Utility](#loading-data--the-flow-utility)
-- [Reference (CLI, Expressions, Security)](#reference)
+- [Reference (Source Blocks, CLI, Expressions, Dashboard YAML, Security)](#reference)
 
 ---
 
 ## Why It's Simple
 
 - **JDK 21 only** — zero Docker, zero Python, zero Node.js (even for UI development).
+- **Download and run** — grab a release zip from [GitHub Releases](https://github.com/elioidema/facetdash/releases) with no build tools required, or build from source with Gradle.
 - **Copy-paste portable** — two folders (`engine/` + `projects/`) with strictly relative paths; move between Windows, Linux, and macOS untouched.
 - **One lightweight webserver** — Apache Solr 9.11, the offline Explorer UI, and read-only dashboard/mapping configs share one Eclipse Jetty process on port `8080`.
-- **Edit live in the browser** — tweak any component, full dashboard, or `flow.yaml` in the built-in YAML editor, preview live, and save straight back to disk.
+- **Edit live in the browser** — tweak any component, full dashboard, or `flow.yaml` in the built-in YAML editor with live option & field autocomplete, inline section `+` buttons, and direct save to disk.
 
 ---
 
 ## Quick Start (2 Minutes)
 
-> **Prerequisite:** [JDK 21](https://adoptium.net/) (plus Gradle 8.x if building from source; not required when using `facetdash.zip`).
+> **Prerequisite:** [JDK 21](https://adoptium.net/) only. *(Building from source is optional and only needed if you want to modify the engine or `flow` CLI.)*
 
-### 1. Build the portable bundle
-```powershell
-gradle distBundle
-# Optional: package into a ready-to-share zip (~72 MB)
-gradle distZip
-```
+### Option 1: Download a Release *(Recommended — No Build Needed)*
 
-### 2. Start the server
-```powershell
-# Windows
-.\build\dist\facetdash\engine\bin\start.cmd
+1. Download the latest `facetdash-*.zip` from [**GitHub Releases**](https://github.com/elioidema/facetdash/releases) and unzip it.
+2. Open a terminal inside the unzipped `facetdash/` folder and start the engine:
+   ```powershell
+   # Windows
+   .\engine\bin\start.cmd
 
-# Linux / macOS
-./build/dist/facetdash/engine/bin/start.sh
-```
+   # Linux / macOS
+   ./engine/bin/start.sh
+   ```
+3. Generate and ingest one of the built-in demo datasets:
+   ```powershell
+   # Retail orders (English, fast 100k demo — or --rows 5000000 for the 5M benchmark)
+   .\engine\bin\flow.cmd generate demo_retail --rows 100000
+   .\engine\bin\flow.cmd run demo_retail
 
-### 3. Generate demo data & open the Explorer
-```powershell
-# Fast 100k-row demo (~5 seconds) — or use --rows 5000000 for the full 5M benchmark
-.\build\dist\facetdash\engine\bin\flow.cmd generate demo_retail --rows 100000
-.\build\dist\facetdash\engine\bin\flow.cmd run demo_retail
-```
-
-Open **http://localhost:8080/** *(Solr Admin UI is also at **http://localhost:8080/solr/**)*.
+   # Or try Dutch support tickets or website traffic:
+   .\engine\bin\flow.cmd generate demo_helpdesk --industry helpdesk --language nl --rows 50000
+   .\engine\bin\flow.cmd run demo_helpdesk
+   ```
+   *(On Linux/macOS, use `./engine/bin/flow.sh`.)*
+4. Open **http://localhost:8080/** *(Solr Admin Console is also linked from the top-right `⋮` menu at **http://localhost:8080/solr/**)*.
 
 Stop anytime with:
 ```powershell
-.\build\dist\facetdash\engine\bin\stop.cmd   # or ./stop.sh
+.\engine\bin\stop.cmd   # or ./engine/bin/stop.sh
 ```
+
+<details>
+<summary><strong>Option 2: Build from Source (Optional — requires Gradle 8.x)</strong></summary>
+
+```powershell
+# Assemble the portable bundle into build/dist/facetdash/
+gradle distBundle
+
+# Optional: package into a ready-to-share zip (~72 MB)
+gradle distZip
+
+# Run from build/dist/facetdash/
+cd build/dist/facetdash
+.\engine\bin\start.cmd    # or ./engine/bin/start.sh
+```
+
+</details>
 
 ---
 
@@ -80,22 +99,24 @@ Adjust default port (`8080`), JVM heap (`3g`), default `currency` (`USD`, `EUR`,
 
 ## Interactive Exploration & Live YAML Editing
 
-### Guided Navigation, Rollups & Visuals
-- **Guided Navigation**: Multi-select OR/AND facets, drill-down hierarchies, custom `Min`/`Max` numeric and `From`/`To` date pickers, inline metric bars, `By $` / `By #` sort toggle, facet search, `"Show more"`, and one-click **Quick View presets & local bookmarks** (`+ Pin View`).
-- **Real-Time Analytics**: KPI cards with automatic **`% of total`** share badges when filtered, dynamic entity **Rollups** (collapse orders → SKUs), click-to-filter charts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`, `stacked_bar`, `stacked_area`), and interactive **2D Pivot Cross-Tab heatmaps** with metric switchers.
-- **Search & Export**: Prefix/refinement **typeahead**, YAML synonym curation (`curation.synonyms`), `<mark>` highlighting, **Record Inspector** modal, URL-synced bookmarkable state, and **one-click CSV export** directly from Solr.
+### Guided Navigation, Search, i18n & Visuals
+- **Guided Navigation**: Multi-select OR/AND facets, drill-down hierarchies, custom `Min`/`Max` numeric and `From`/`To` date pickers, inline metric bars, sort-order icon toggle (metric vs. count), facet search, `"Show more"`, humanized active refinements, and one-click **Presets** (`+ Save to Preset`).
+- **Smart Full-Text Search & Export**: Searches all indexed text fields (`txt_*` + `_text_`, excluding numeric/date/boolean fields) with **partial-word prefix matching** for words longer than 3 characters (e.g. `postgr` matches `PostgreSQL`), prefix/refinement **typeahead**, YAML synonym curation (`curation.synonyms`), `<mark>` highlighting, **Record Inspector** modal, URL-synced state, and **one-click CSV export** directly from Solr.
+- **Real-Time Analytics & Localization**: KPI cards with automatic **`% of total`** share badges when filtered, dynamic entity **Rollups** (collapse orders → SKUs or tickets → accounts), click-to-filter charts (`line`, `bar`, `horizontal_bar`, `pie`, `donut`, `stacked_bar`, `stacked_area`, plus `- type: newline` row breaks), interactive **2D Pivot Cross-Tab heatmaps**, configurable **currency & locale**, and **English / Dutch (`en` / `nl`) UI localization**.
 
 ![SKU Rollup, Donut Chart, Horizontal Bar, and 2D Heatmap Matrix](docs/images/brand-deep-dive.png)
 
-![Stacked Time-Series Chart and Cross-Tab Matrix](docs/images/stacked-chart.png)
+![Stacked Time-Series Chart, Cross-Tab Matrix, and Rolled-Up Records](docs/images/stacked-chart.png)
+
+![Dutch Helpdesk Dashboard with Partial-Word Search Highlighting (postgr → PostgreSQL)](docs/images/helpdesk-nl.png)
 
 ### Live In-Browser YAML Editor
-Click the **pencil icon** on any component (KPIs, facet, chart, pivot, or table), or open **Dashboard YAML** / **Dataset YAML** from the top-right `⋮` menu:
+Click the **pencil icon** on any component (KPIs, facet, chart, pivot, or table), or open **Dashboard YAML** / **Dataset YAML** from the top-right `⋮` menu (alongside **Solr Query JSON** and **Solr Admin Console**):
 
-![Interactive YAML Editor with Schema Field Picker and Quick Add](docs/images/yaml-editor.png)
+![Interactive YAML Editor with Contextual Autocomplete and Inline Section Add](docs/images/yaml-editor.png)
 
-- **Schema Field Picker**: Auto-discovers all indexed fields from Solr (`/admin/luke`) as color-coded clickable chips that insert right at your cursor.
-- **`+ Facet` / `+ Chart` / `+ Pivot`**: Available in **Dashboard YAML** to generate ready-to-edit YAML templates pre-wired to your project's fields.
+- **Contextual Autocomplete (Options & Indexed Fields)**: Automatically pops up a keyboard-navigable dropdown (`↑`/`↓`, `Enter`/`Tab`, `Esc`) whenever editing a fixed-option key (`currency`, `format`, `metric_format`, `type`, `multi_select`, `sort_by`, `language`, `locale`, booleans, `flow.yaml` modes) or any position that takes an indexed Solr field (`field:`, `fields:`, `sum(...)`/`avg(...)`/`distinct(...)`, `default_sort:`, preset filter maps), with color-coded `dim` / `hier` / `num` / `date` / `text` / `key` badges discovered live from Solr (`/admin/luke`).
+- **Inline `+` Section Buttons**: A compact `+` icon appears directly inline at the end of list sections (`kpis`, `facets`, `charts`, `pivots`, `presets`, `records_table.columns`) to append ready-to-edit YAML templates pre-wired to your project's fields.
 - **Auto-Apply on Close, Download, or Save to File**: Edits apply live automatically when closing the drawer (`Esc`, backdrop click, or `Ctrl+Enter`), or click **`Discard`** to cancel. In **Dashboard YAML** and **Dataset YAML**, use **`Reset`**, **`Download YAML`**, or **`Save to File`** directly back to disk (Chrome/Edge File System Access API).
 - **Dataset Mapping (`flow.yaml`)**: Inspect, validate, and save `projects/<name>/flow/flow.yaml` from the same drawer while raw `sources/` and `data/` stay blocked (`403`) over HTTP.
 
@@ -103,22 +124,41 @@ Click the **pencil icon** on any component (KPIs, facet, chart, pivot, or table)
 
 ## Loading Data & the `flow` Utility
 
-FacetDash separates the **Workbench** (Apache Solr + zero-build Explorer UI + YAML dashboards) from **Ingestion**. The bundled `flow` CLI (`engine/bin/flow.cmd` on Windows, `engine/bin/flow.sh` on Linux/macOS) handles CSV, JSONL, SQL/JDBC, Unix pipes (`--stdin`), live near-real-time streaming (`--stream`), and language-agnostic `command:` plugins — or you can bypass `flow` completely and push JSON straight to Solr.
+FacetDash separates the **Workbench** (Apache Solr + zero-build Explorer UI + YAML dashboards) from **Ingestion**. The bundled `flow` CLI (`engine/bin/flow.cmd` on Windows, `engine/bin/flow.sh` on Linux/macOS) handles **CSV, JSONL, SQL/JDBC, Unix pipes (`--stdin`), live near-real-time streaming (`--stream`), and language-agnostic `command:` plugins** — or you can bypass `flow` completely and push JSON straight to Solr.
 
 ### 4-Step Project Workflow
 ```powershell
 # 1. Scaffold projects/my_project/{data,flow,dashboards} (includes Git-friendly .gitignore)
-.\build\dist\facetdash\engine\bin\flow.cmd init my_project
+.\engine\bin\flow.cmd init my_project
 
-# 2. Configure projects/my_project/flow/flow.yaml (CSV, JSONL, JDBC, or command plugin — see below)
+# 2. Configure projects/my_project/flow/flow.yaml (see Source Blocks in Reference below)
 # 3. Validate config, headers/query, transforms, and dashboards
-.\build\dist\facetdash\engine\bin\flow.cmd validate my_project
+.\engine\bin\flow.cmd validate my_project
 
 # 4. Stream-ingest into Solr (supports zero-downtime mode: swap)
-.\build\dist\facetdash\engine\bin\flow.cmd run my_project
+.\engine\bin\flow.cmd run my_project
 ```
 
-### Choose a Source Block in `flow/flow.yaml`
+### Field Naming Convention (Zero Manual Schema Edits)
+Prefix output fields in `mapping:` and Solr automatically indexes them with off-heap `docValues`:
+
+| Prefix | Solr Type | Purpose |
+| :--- | :--- | :--- |
+| `id` | `string` | Unique document key *(required)* |
+| `rollup_id` | `string` | Dynamic entity grouping key (e.g., collapse orders by SKU) |
+| `dim_*` | `string` (multi) | Facet dimensions (`dim_brand`, `dim_region`, `dim_channel`) |
+| `hier_*` | `string` (multi) | Drill-down taxonomies generated by `hierarchy(a, b, c)` |
+| `num_*` / `int_*` | `pdouble` / `plong` | Numeric measures (`sum`, `avg`, `min`, `max`, `percentile`, ranges) |
+| `dt_*` | `pdate` | ISO UTC timestamps for date pickers & time-series charts |
+| `bool_*` | `boolean` | Boolean flags via `bool(col)` |
+| `txt_*` | `text_general` | Full-text searchable fields with `<mark>` highlighting |
+
+---
+
+## Reference
+
+<details>
+<summary><strong>Choose a Source Block in <code>flow/flow.yaml</code> (CSV, JSONL, SQL/JDBC, Web APIs &amp; Live Streams)</strong></summary>
 
 #### Option A: CSV Files (Single File or Glob)
 ```yaml
@@ -135,61 +175,6 @@ mapping:
   txt_title: "${product_name}"
   num_revenue: "double(unit_price) * long(qty)"
   dt_order_date: "isoDate(order_date, 'yyyy-MM-dd')"
-```
-
-#### Option D: Web APIs, Live Streams & Plugins (JSONL over stdio)
-Instead of hardcoding dozens of fragile API connectors inside FacetDash, `flow` treats **newline-delimited JSON (JSONL) over stdout/stdin** as a universal, language-agnostic plugin interface. Use any tool (`curl`, `jq`, Python, Node, Go, `dlt`, `websocat`) while keeping FacetDash's mapping, filtering, transforms, watermarks, and Solr batching.
-
-**1. Pipe any REST API or live SSE stream via `--stdin` (Bash):**
-```bash
-# Batch-ingest a REST API response with curl + jq (uses project's flow.yaml mapping & mode: swap)
-curl -sfH "Authorization: Bearer $API_TOKEN" "https://api.example.com/v1/orders" \
-  | jq -c '.items[]' \
-  | ./engine/bin/flow.sh run my_project --stdin
-
-# Live-stream an SSE feed into Solr with 2-second near-real-time softCommit (Ctrl+C flushes & commits)
-curl -sN -H "User-Agent: FacetDash/0.1" "https://stream.wikimedia.org/v2/stream/recentchange" \
-  | sed -n 's/^data: //p' \
-  | ./engine/bin/flow.sh run wiki_live --stdin --stream --flush-ms 2000
-```
-
-**2. Declare a reusable plugin script with `command:` in `flow/flow.yaml`:**
-```yaml
-mode: upsert
-skip_bad_rows: true
-command:
-  exec: ["bash", "sources/fetch_api.sh"]     # cwd = projects/<name>/flow/
-  env:
-    API_TOKEN: "${env:MY_API_TOKEN}"         # optional env vars (${env:...} supported)
-  watermark_column: "updated_at"             # passed to script as FACETDASH_WATERMARK (and ${watermark} in exec)
-  watermark_initial: "2026-01-01T00:00:00Z"
-stream:                                      # omit for finite batch/swap runs; enable for continuous feeds
-  enabled: false
-  flush_interval_ms: 2000
-  flush_batch_size: 200
-mapping:
-  id: "${id}"
-  dim_brand: "${item.brand}"
-  dim_tag: "${tags.0}"
-  num_revenue: "double(amount)"
-  dt_updated: "${updated_at}"
-```
-
-Example `projects/my_project/flow/sources/fetch_api.sh` emitting JSONL to stdout:
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-curl -sfH "Authorization: Bearer ${API_TOKEN}" \
-  "https://api.example.com/v1/orders?since=${FACETDASH_WATERMARK:-2026-01-01T00:00:00Z}" \
-  | jq -c '.items[]'
-```
-
-**3. Or bypass `flow` completely (Direct Solr JSON Push):**  
-Because the Explorer UI only relies on the field-prefix convention below, external ETL tools (Airbyte, dlt, n8n, Python, etc.) can push documents straight into a project's Solr core over HTTP:
-```bash
-curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCommit=true" \
-  -H "Content-Type: application/json" \
-  -d '[{"id":"ORD-1","dim_brand":"Sony","num_revenue":349.99,"dt_order_date":"2026-05-01T00:00:00Z"}]'
 ```
 
 #### Option B: JSONL / NDJSON (Supports Nested Dot Paths & Array Indices)
@@ -285,30 +270,14 @@ curl -sfH "Authorization: Bearer ${API_TOKEN}" \
 ```
 
 **3. Or bypass `flow` completely (Direct Solr JSON Push):**  
-Because the Explorer UI only relies on the field-prefix convention below, external ETL tools (Airbyte, dlt, n8n, Python, etc.) can push documents straight into a project's Solr core over HTTP:
+Because the Explorer UI only relies on the field-prefix convention above, external ETL tools (Airbyte, dlt, n8n, Python, etc.) can push documents straight into a project's Solr core over HTTP:
 ```bash
 curl -sS -X POST "http://localhost:8080/solr/my_project/update/json/docs?softCommit=true" \
   -H "Content-Type: application/json" \
   -d '[{"id":"ORD-1","dim_brand":"Sony","num_revenue":349.99,"dt_order_date":"2026-05-01T00:00:00Z"}]'
 ```
 
-### Field Naming Convention (Zero Manual Schema Edits)
-Prefix output fields in `mapping:` and Solr automatically indexes them with off-heap `docValues`:
-
-| Prefix | Solr Type | Purpose |
-| :--- | :--- | :--- |
-| `id` | `string` | Unique document key *(required)* |
-| `rollup_id` | `string` | Dynamic entity grouping key (e.g., collapse orders by SKU) |
-| `dim_*` | `string` (multi) | Facet dimensions (`dim_brand`, `dim_region`, `dim_channel`) |
-| `hier_*` | `string` (multi) | Drill-down taxonomies generated by `hierarchy(a, b, c)` |
-| `num_*` / `int_*` | `pdouble` / `plong` | Numeric measures (`sum`, `avg`, `min`, `max`, `percentile`, ranges) |
-| `dt_*` | `pdate` | ISO UTC timestamps for date pickers & time-series charts |
-| `bool_*` | `boolean` | Boolean flags via `bool(col)` |
-| `txt_*` | `text_general` | Full-text searchable fields with `<mark>` highlighting |
-
----
-
-## Reference
+</details>
 
 <details>
 <summary><strong><code>flow</code> CLI Commands &amp; Flags (<code>engine/bin/flow.cmd</code> or <code>flow.sh</code>)</strong></summary>
@@ -355,10 +324,10 @@ Prefix output fields in `mapping:` and Solr automatically indexes them with off-
 <summary><strong>Dashboard YAML Quick Reference (<code>dashboards/*.yaml</code>)</strong></summary>
 
 - **Currency, language & locale**: Set top-level `currency: EUR` (any ISO 4217 code such as `EUR`, `USD`, `GBP`), UI `language: nl` (`en`, `nl`), and optional `locale: nl-NL` in a dashboard YAML, set global defaults in `engine/config.yaml`, or switch language directly in the top-right `⋮` menu. Add new languages by dropping a dictionary file into `ui/js/i18n/`.
-- **`kpis`**: `expr` (`count()`, `sum()`, `avg()`, `min()`, `max()`, `percentile(f, 95)`, `distinct(f)` / `count_distinct(f)` / `hll(f)`, `exact_distinct(f)`) or `derived` (`sum(num_profit) / sum(num_revenue)`). Formats: `integer`, `number`, `currency`, `percent`, `date`.
+- **`kpis`**: `expr` (`count()`, `sum()`, `avg()`, `min()`, `max()`, `percentile(f, 95)`, `distinct(f)` / `count_distinct(f)` / `hll(f)`, `exact_distinct(f)`) or `derived` (`sum(num_profit) / sum(num_revenue)` — supports `count()`). Formats: `integer`, `number`, `currency`, `currency_full`, `percent`, `date`.
 - **`presets`**: Quick-view filter buttons (`{ id, label, q?, filters?, hierFilter?, rangeFilters?, rollup?, sort? }`).
 - **`curation`**: Declarative `synonyms` (`anc: "noise cancelling"`), `default_filters`, `boost_queries`, and `pin_ids`.
-- **`facets`**: `type: terms | hierarchy | range | date_range`, `multi_select: OR | AND`, `metric`, `sort_by: metric_desc | count_desc`, `searchable: true`, `limit`.
+- **`facets`**: `type: terms | hierarchy | range | date_range` *(default: `terms`)*, `multi_select: OR | AND` *(default: `OR`, `AND` for hierarchy)*, `metric`, `metric_format`, `sort_by: metric_desc | count_desc`, `searchable: true`, `limit`.
 - **`charts`**: `type: line | bar | horizontal_bar | pie | donut | stacked_bar | stacked_area`, optional `stack_by: { field, limit }`, optional `exclude_self: true`. Insert `- type: newline` between chart entries to force a new row.
 - **`pivots`**: 2D cross-tab heatmap matrices (`rows`, `cols`, `metrics` switcher).
 - **`records_table`**: `page_size`, `default_sort`, and `columns` (also drives **Export CSV** columns).
