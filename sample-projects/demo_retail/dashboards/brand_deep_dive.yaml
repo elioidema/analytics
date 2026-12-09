@@ -1,6 +1,7 @@
 id: brand_deep_dive
 title: Brand & Product Rollup Deep Dive
 description: Product-level (SKU) rolled-up exploration with Brand × Region revenue matrix
+currency: USD
 default_search:
   fields: ["txt_title^3", "_text_"]
   placeholder: "Search SKUs, brands, or aliases (e.g. anc, vac)..."
@@ -24,8 +25,6 @@ kpis:
 facets:
   - field: dim_brand
     label: Brand
-    type: terms
-    multi_select: OR
     limit: 15
     searchable: true
     metric: "sum(num_revenue)"
@@ -33,14 +32,11 @@ facets:
   - field: hier_category
     label: Category
     type: hierarchy
-    multi_select: AND
     limit: 20
     metric: "sum(num_revenue)"
     sort_by: metric_desc
   - field: dim_region
     label: Region
-    type: terms
-    multi_select: OR
     limit: 10
     metric: "sum(num_revenue)"
     sort_by: metric_desc
@@ -55,10 +51,10 @@ charts:
   - id: top_brands_hbar
     title: Top 8 Brands by Top-Order Revenue
     type: horizontal_bar
-    newline: true
     facet: { field: dim_brand, type: terms, limit: 8, sort_by: "revenue desc" }
     metrics:
       - { id: revenue, expr: "sum(num_revenue)", label: "Revenue", format: currency }
+  - type: newline
   - id: monthly_by_channel
     title: Monthly Revenue Stacked by Channel
     type: stacked_bar

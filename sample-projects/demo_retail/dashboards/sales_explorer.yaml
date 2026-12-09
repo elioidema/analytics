@@ -1,6 +1,7 @@
 id: sales_explorer
 title: Retail Sales Explorer
 description: Guided navigation & real-time faceted analytics over retail orders
+currency: USD
 default_search:
   fields: ["txt_title^3", "_text_"]
   placeholder: "Search products, brands, or aliases (e.g. anc, wireless)..."
@@ -12,7 +13,7 @@ curation:
 
 presets:
   - { id: anc_sony_bose, label: "ANC: Sony & Bose", q: "anc", filters: { dim_brand: ["Sony", "Bose"] } }
-  - { id: premium_eu,    label: "Premium Europe ($500+)", filters: { dim_region: ["Western Europe", "Northern Europe"] }, rangeFilters: { num_price: { start: 500, end: 2500, label: "$500 – $2500", inclusive: true } } }
+  - { id: premium_eu,    label: "Premium Europe (500+)", filters: { dim_region: ["Western Europe", "Northern Europe"] }, rangeFilters: { num_price: { start: 500, end: 2500, inclusive: true } } }
   - { id: audio_drill,   label: "Electronics › Audio", hierFilter: { hier_category: "1/Electronics/Audio" } }
 default_rollup:
   enabled: false
@@ -25,42 +26,31 @@ kpis:
   - { id: total_revenue, label: "Total Revenue", expr: "sum(num_revenue)",          format: currency }
   - { id: avg_price,     label: "Avg Price",     expr: "avg(num_price)",            format: currency }
   - { id: p95_price,     label: "P95 Price",     expr: "percentile(num_price, 95)", format: currency }
-  - { id: unique_buyers, label: "Unique Buyers", expr: "hll(dim_customer_id)",      format: integer }
+  - { id: unique_buyers, label: "Unique Buyers", expr: "distinct(dim_customer_id)", format: integer }
   - { id: margin_pct,    label: "Gross Margin",  derived: "sum(num_profit) / sum(num_revenue)", format: percent }
 
 facets:
   - field: hier_category
     label: Category
     type: hierarchy
-    multi_select: AND
     limit: 20
     metric: "sum(num_revenue)"
-    metric_label: "Rev"
     sort_by: metric_desc
   - field: dim_brand
     label: Brand
-    type: terms
-    multi_select: OR
     limit: 12
     searchable: true
     metric: "sum(num_revenue)"
-    metric_label: "Rev"
     sort_by: metric_desc
   - field: dim_region
     label: Region
-    type: terms
-    multi_select: OR
     limit: 10
     metric: "sum(num_revenue)"
-    metric_label: "Rev"
     sort_by: metric_desc
   - field: dim_channel
     label: Channel
-    type: terms
-    multi_select: OR
     limit: 10
     metric: "sum(num_revenue)"
-    metric_label: "Rev"
     sort_by: metric_desc
   - field: num_price
     label: Price Band
@@ -69,7 +59,6 @@ facets:
     end: 2500
     gap: 500
     metric: "sum(num_revenue)"
-    metric_label: "Rev"
   - field: dt_order_date
     label: Order Date
     type: date_range
@@ -77,7 +66,6 @@ facets:
     end: "2027-01-01T00:00:00Z"
     gap: "+6MONTHS"
     metric: "sum(num_revenue)"
-    metric_label: "Rev"
 
 charts:
   - id: monthly_rev
