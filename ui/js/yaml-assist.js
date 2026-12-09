@@ -29,6 +29,13 @@ export const FLOW_ENUMS = {
 const DASHBOARD_BOOLEAN_KEYS = new Set(["enabled", "searchable", "exclude_self", "inclusive"]);
 const FLOW_BOOLEAN_KEYS = new Set(["has_header", "skip_bad_rows", "enabled"]);
 const ADDABLE_TOP_SECTIONS = new Set(["kpis", "facets", "charts", "pivots", "presets"]);
+const EXPR_FIELD_KEYS = new Set(["expr", "metric", "derived"]);
+const SORT_FIELD_KEYS = new Set(["default_sort", "sort"]);
+const FILTER_MAP_KEYS = new Set(["filters", "hierFilter", "rangeFilters"]);
+const NUM_AGG_FUNCS = new Set(["sum", "avg", "min", "max", "percentile"]);
+const DISTINCT_AGG_FUNCS = new Set(["distinct", "count_distinct", "exact_distinct", "hll", "unique"]);
+const AGG_CALL_BEFORE_CURSOR_RE =
+  /(?:^|[^A-Za-z0-9_])(sum|avg|min|max|percentile|distinct|count_distinct|exact_distinct|hll|unique)\(\s*([A-Za-z0-9_]*)$/i;
 
 /**
  * Strip inline `# comment` outside quotes, returning the index where the comment starts (or line.length).
@@ -105,37 +112,283 @@ function resolveAncestorPath(lines, lineIdx, currentIndent, isCurrentDash, targe
 }
 
 /**
- * Inspect surrounding lines within the same mapping block (or flow object) to check
- * whether a sibling `type: date_range` is present (for `gap` suggestions).
+ * Inspect surrounding lines within the same mapping block (or flow object) to find
+ * a sibling `type: <val>` declaration (used for `gap` and context-aware `field` ordering).
  */
-function hasDateRangeSibling(lines, lineIdx, currentIndent, flowSegment) {
-  if (flowSegment && /\btype\s*:\s*["']?date_range["']?/.test(flowSegment)) {
-    return true;
+function getSiblingType(lines, lineIdx, currentIndent, isCurrentDash, flowObjectBody) {
+  if (flowObjectBody) {
+    const fm = flowObjectBody.match(/\btype\s*:\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?/);
+    if (fm) return fm[1];
   }
-  const check = (idx) => {
-    const code = lines[idx].slice(0, findCommentStart(lines[idx]));
-    if (!code.trim()) return "blank";
-    const ind = getIndent(code);
-    const isListStart = /^\s*-\s+/.test(code);
-    const keyIndent = isListStart ? code.indexOf("-") + 2 : ind;
-    if (ind < currentIndent - 2 || (isListStart && ind < currentIndent - 2)) return "stop";
-    if (Math.abs(keyIndent - currentIndent) <= 2 && /(?:^|\s)type\s*:\s*["']?date_range["']?\s*$/.test(code)) {
-      return "match";
+  const targetKeyIndent = isCurrentDash ? currentIndent + 2 : currentIndent;
+
+  // Backward scan: skipped when already on the opening `-` line of a list item
+  if (!isCurrentDash) {
+    for (let i = lineIdx - 1; i >= Math.max(0, lineIdx - 12); i--) {
+      const code = lines[i].slice(0, findCommentStart(lines[i]));
+      if (!code.trim()) continue;
+      const ind = getIndent(code);
+      const isDash = /^\s*-\s+/.test(code);
+      const keyInd = isDash ? code.indexOf("-") + 2 : ind;
+
+      if (keyInd < targetKeyIndent) break;
+      if (keyInd === targetKeyIndent) {
+        const tm = code.match(/(?:^|\s)type\s*:\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*$/);
+        if (tm) return tm[1];
+      }
+      // Never cross past the opening `-` of the current list item into a previous item
+      if (isDash && ind < targetKeyIndent) break;
     }
-    return "continue";
+  }
+
+  // Forward scan: stop as soon as we leave this mapping/list item
+  for (let i = lineIdx + 1; i < Math.min(lines.length, lineIdx + 12); i++) {
+    const code = lines[i].slice(0, findCommentStart(lines[i]));
+    if (!code.trim()) continue;
+    const ind = getIndent(code);
+    const isDash = /^\s*-\s+/.test(code);
+
+    if (isDash && ind < targetKeyIndent) break;
+    if (!isDash && ind < targetKeyIndent) break;
+    if (!isDash && ind === targetKeyIndent) {
+      const tm = code.match(/(?:^|\s)type\s*:\s*["']?([A-Za-z_][A-Za-z0-9_]*)["']?\s*$/);
+      if (tm) return tm[1];
+    }
+  }
+  return null;
+}
+
+/**
+ * Build a prioritized list of indexed field names + metadata map for autocomplete.
+ */
+function buildFieldCandidates(schemaFields, preferredGroups = [], extraEntries = []) {
+  const byName = new Map();
+  for (const sf of schemaFields || []) {
+    if (!sf?.name) continue;
+    byName.set(sf.name, { name: sf.name, group: sf.group || "other", type: sf.type || "string" });
+  }
+  for (const extra of extraEntries) {
+    if (extra?.name && !byName.has(extra.name)) {
+      byName.set(extra.name, { name: extra.name, group: extra.group || "other", type: extra.type || "special" });
+    }
+  }
+  if (byName.size === 0) return null;
+
+  const rankOf = (group) => {
+    const idx = preferredGroups.indexOf(group);
+    return idx === -1 ? preferredGroups.length : idx;
   };
 
-  for (let i = lineIdx - 1; i >= Math.max(0, lineIdx - 10); i--) {
-    const res = check(i);
-    if (res === "match") return true;
-    if (res === "stop") break;
+  const sorted = Array.from(byName.values()).sort((a, b) => {
+    const rDiff = rankOf(a.group) - rankOf(b.group);
+    if (rDiff !== 0) return rDiff;
+    return a.name.localeCompare(b.name);
+  });
+
+  const options = sorted.map((f) => f.name);
+  const meta = {};
+  for (const f of sorted) {
+    meta[f.name] = { group: f.group, type: f.type };
   }
-  for (let i = lineIdx + 1; i < Math.min(lines.length, lineIdx + 10); i++) {
-    const res = check(i);
-    if (res === "match") return true;
-    if (res === "stop") break;
+  return { options, meta };
+}
+
+function preferredGroupsForFieldKey(ancestors, siblingType) {
+  if (siblingType === "hierarchy") return ["hier", "dim"];
+  if (siblingType === "date_range") return ["date"];
+  if (siblingType === "range") return ["num"];
+  const parent = ancestors[ancestors.length - 1] || null;
+  if (parent === "default_rollup") return ["key", "dim"];
+  if (["facets", "stack_by", "rows", "cols", "facet"].includes(parent)) return ["dim", "hier"];
+  if (ancestors.includes("facets") && parent !== "columns") return ["dim", "hier"];
+  return [];
+}
+
+function filterAndRankOptions(allOptions, currentValue) {
+  const needle = currentValue.trim().toLowerCase();
+  const exactMatch = allOptions.find((o) => o.toLowerCase() === needle) || null;
+  if (!needle || exactMatch) {
+    return { options: [...allOptions], exactMatch };
   }
-  return false;
+  const prefixMatches = allOptions.filter((o) => o.toLowerCase().startsWith(needle));
+  const substrMatches = allOptions.filter(
+    (o) => !o.toLowerCase().startsWith(needle) && o.toLowerCase().includes(needle)
+  );
+  return { options: [...prefixMatches, ...substrMatches], exactMatch: null };
+}
+
+/**
+ * Parse an inline array item on a `fields: ["txt_title^3", "_text_"]` line at `col`.
+ */
+function parseFieldsInlineArrayAtCursor(codeLine, col, lineStart) {
+  const m = codeLine.match(/^(\s*(?:-\s+)?)fields\s*:\s*\[/);
+  if (!m) return null;
+  const openBracket = codeLine.indexOf("[", m[1].length);
+  if (openBracket === -1 || col <= openBracket) return null;
+
+  let closeBracket = codeLine.length;
+  let quote = null;
+  for (let i = openBracket + 1; i < codeLine.length; i++) {
+    const ch = codeLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "]") {
+      closeBracket = i;
+      break;
+    }
+  }
+  if (col > closeBracket) return null;
+
+  // Find element boundaries around col
+  let elemStart = openBracket + 1;
+  quote = null;
+  for (let i = openBracket + 1; i < col; i++) {
+    const ch = codeLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === ",") elemStart = i + 1;
+  }
+
+  let elemEnd = closeBracket;
+  quote = null;
+  for (let i = elemStart; i < closeBracket; i++) {
+    const ch = codeLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "," && i >= col) {
+      elemEnd = i;
+      break;
+    }
+  }
+
+  const seg = codeLine.slice(elemStart, elemEnd);
+  const leadingWs = seg.match(/^\s*/)[0].length;
+  const trimmed = seg.trim();
+
+  // If element is quoted, replace strictly inside the quotes and before any `^boost`
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    const q = trimmed[0];
+    const hasClosing = trimmed.length >= 2 && trimmed.endsWith(q);
+    const innerStartCol = elemStart + leadingWs + 1;
+    const innerText = hasClosing ? trimmed.slice(1, -1) : trimmed.slice(1);
+    const boostIdx = innerText.indexOf("^");
+    const fieldPart = boostIdx === -1 ? innerText : innerText.slice(0, boostIdx);
+    const fieldEndCol = innerStartCol + fieldPart.length;
+    if (col < innerStartCol || col > fieldEndCol) return null;
+    return {
+      currentValue: fieldPart,
+      replaceStart: lineStart + innerStartCol,
+      replaceEnd: lineStart + fieldEndCol,
+      quoteChar: null,
+      needsLeadingSpace: false,
+    };
+  }
+
+  const startCol = trimmed ? elemStart + leadingWs : col;
+  const boostIdx = trimmed.indexOf("^");
+  const fieldPart = boostIdx === -1 ? trimmed : trimmed.slice(0, boostIdx);
+  const endCol = startCol + fieldPart.length;
+  if (col > endCol && trimmed) return null;
+  return {
+    currentValue: fieldPart,
+    replaceStart: lineStart + startCol,
+    replaceEnd: lineStart + endCol,
+    quoteChar: null,
+    needsLeadingSpace: false,
+  };
+}
+
+/**
+ * Check if cursor is editing a preset filter key inside `filters: { <field>: ... }` etc.
+ */
+function parseFlowFilterKeyAtCursor(codeLine, col, lineStart) {
+  const braceStack = [];
+  let quote = null;
+  for (let i = 0; i < col && i < codeLine.length; i++) {
+    const ch = codeLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "{") braceStack.push(i);
+    else if (ch === "}") braceStack.pop();
+  }
+  if (braceStack.length === 0) return null;
+  const openBrace = braceStack[braceStack.length - 1];
+  const beforeBrace = codeLine.slice(0, openBrace);
+  const parentMatch = beforeBrace.match(/(?:^|\s|,)([A-Za-z_][A-Za-z0-9_]*)\s*:\s*$/);
+  const flowParentKey = parentMatch ? parentMatch[1] : null;
+  if (!flowParentKey || !FILTER_MAP_KEYS.has(flowParentKey)) return null;
+
+  let segStart = openBrace + 1;
+  let curDepth = 0;
+  quote = null;
+  for (let i = openBrace + 1; i < col; i++) {
+    const ch = codeLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "{" || ch === "[") curDepth++;
+    else if (ch === "}" || ch === "]") curDepth = Math.max(0, curDepth - 1);
+    else if (ch === "," && curDepth === 0) segStart = i + 1;
+  }
+
+  let segEnd = codeLine.length;
+  curDepth = 0;
+  quote = null;
+  for (let i = segStart; i < codeLine.length; i++) {
+    const ch = codeLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "{" || ch === "[") curDepth++;
+    else if (ch === "}" || ch === "]") {
+      if (curDepth === 0 && ch === "}") {
+        segEnd = i;
+        break;
+      }
+      curDepth = Math.max(0, curDepth - 1);
+    } else if (ch === "," && curDepth === 0 && i >= col) {
+      segEnd = i;
+      break;
+    }
+  }
+
+  const segment = codeLine.slice(segStart, segEnd);
+  const colonIdx = segment.indexOf(":");
+  if (colonIdx !== -1 && col > segStart + colonIdx) return null;
+
+  const keyZone = colonIdx === -1 ? segment : segment.slice(0, colonIdx);
+  const leadingWs = keyZone.match(/^\s*/)[0].length;
+  const trimmedKey = keyZone.trim();
+  const startCol = trimmedKey ? segStart + leadingWs : col;
+  const endCol = startCol + trimmedKey.length;
+  return {
+    parentKey: flowParentKey,
+    currentValue: trimmedKey,
+    replaceStart: lineStart + startCol,
+    replaceEnd: lineStart + endCol,
+  };
 }
 
 /**
@@ -323,9 +576,10 @@ function parseFlowEntryAtCursor(codeLine, col, lineStart) {
 
 /**
  * Inspect the YAML text at `cursorPos` and return autocomplete context if the cursor
- * is editing the value of a field with fixed options. Returns `null` otherwise.
+ * is editing the value of a fixed-option field or a position where an indexed Solr field
+ * can be inserted. Returns `null` otherwise.
  */
-export function getYamlAutocompleteContext(text, cursorPos, target = null) {
+export function getYamlAutocompleteContext(text, cursorPos, target = null, schemaFields = []) {
   if (typeof text !== "string" || typeof cursorPos !== "number") return null;
   const pos = Math.max(0, Math.min(cursorPos, text.length));
 
@@ -342,6 +596,100 @@ export function getYamlAutocompleteContext(text, cursorPos, target = null) {
   const lines = text.split("\n");
   const lineIdx = text.slice(0, lineStart).split("\n").length - 1;
   const mode = target?.mode === "flow" ? "flow" : "dashboard";
+  const lineIndent = getIndent(codeLine);
+  const isCurrentDash = /^\s*-\s+/.test(codeLine);
+
+  const buildFieldResult = (labelKey, currentVal, replaceStart, replaceEnd, preferredGroups, extraEntries = [], extraProps = {}) => {
+    const cand = buildFieldCandidates(schemaFields, preferredGroups, extraEntries);
+    if (!cand) return null;
+    const { options, exactMatch } = filterAndRankOptions(cand.options, currentVal);
+    if (options.length === 0) return null;
+    return {
+      kind: "field",
+      key: labelKey,
+      lineIdx,
+      currentValue: currentVal,
+      exactMatch,
+      options,
+      optionMeta: cand.meta,
+      quoteChar: extraProps.quoteChar ?? null,
+      replaceStart,
+      replaceEnd,
+      needsLeadingSpace: Boolean(extraProps.needsLeadingSpace),
+      anchorPos: replaceStart,
+    };
+  };
+
+  // Dashboard-only field-position shortcuts before standard key:val parsing
+  if (mode !== "flow" && schemaFields && schemaFields.length > 0) {
+    // A. Inline `fields: ["txt_title^3", "_text_"]` array item
+    const inlineFields = parseFieldsInlineArrayAtCursor(codeLine, col, lineStart);
+    if (inlineFields) {
+      return buildFieldResult(
+        "fields",
+        inlineFields.currentValue,
+        inlineFields.replaceStart,
+        inlineFields.replaceEnd,
+        ["text", "dim"],
+        [{ name: "_text_", group: "text", type: "text_general" }]
+      );
+    }
+
+    // B. Preset inline filter map key: `filters: { dim_brand: [...] }` / `hierFilter:` / `rangeFilters:`
+    const flowFilterKey = parseFlowFilterKeyAtCursor(codeLine, col, lineStart);
+    if (flowFilterKey) {
+      const pref =
+        flowFilterKey.parentKey === "hierFilter"
+          ? ["hier"]
+          : flowFilterKey.parentKey === "rangeFilters"
+            ? ["num", "date"]
+            : ["dim"];
+      return buildFieldResult(
+        flowFilterKey.parentKey,
+        flowFilterKey.currentValue,
+        flowFilterKey.replaceStart,
+        flowFilterKey.replaceEnd,
+        pref
+      );
+    }
+
+    // C. Block list item under `fields:` (e.g. `  - txt_title^3`)
+    if (isCurrentDash && !/^(\s*-\s+)[A-Za-z_][A-Za-z0-9_]*\s*:/.test(codeLine)) {
+      const ancestorsForDash = resolveAncestorPath(lines, lineIdx, lineIndent, true, target);
+      if (ancestorsForDash[ancestorsForDash.length - 1] === "fields") {
+        const dashMatch = codeLine.match(/^(\s*-\s*)(.*)$/);
+        const prefixLen = dashMatch[1].length;
+        if (col >= prefixLen) {
+          const rawItem = dashMatch[2];
+          const leadingWs = rawItem.match(/^\s*/)[0].length;
+          const trimmed = rawItem.trim();
+          let startCol = trimmed ? prefixLen + leadingWs : col;
+          let fieldPart = trimmed;
+          let quoteChar = null;
+          if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+            quoteChar = trimmed[0];
+            startCol += 1;
+            const hasClose = trimmed.length >= 2 && trimmed.endsWith(quoteChar);
+            fieldPart = hasClose ? trimmed.slice(1, -1) : trimmed.slice(1);
+          }
+          const boostIdx = fieldPart.indexOf("^");
+          if (boostIdx !== -1) fieldPart = fieldPart.slice(0, boostIdx);
+          const endCol = startCol + fieldPart.length;
+          if (col <= endCol) {
+            return buildFieldResult(
+              "fields",
+              fieldPart,
+              lineStart + startCol,
+              lineStart + endCol,
+              ["text", "dim"],
+              [{ name: "_text_", group: "text", type: "text_general" }],
+              { quoteChar: null, needsLeadingSpace: !/\s$/.test(dashMatch[1]) && !trimmed }
+            );
+          }
+        }
+      }
+    }
+  }
 
   // 1. Check inline flow mapping `{ key: val, ... }` first
   let parsed = parseFlowEntryAtCursor(codeLine, col, lineStart);
@@ -391,18 +739,136 @@ export function getYamlAutocompleteContext(text, cursorPos, target = null) {
     };
   }
 
-  const lineIndent = getIndent(codeLine);
-  const isCurrentDash = /^\s*-\s+/.test(codeLine);
   const ancestors = resolveAncestorPath(lines, lineIdx, lineIndent, isCurrentDash, target);
   if (parsed.flowParentKey) {
     ancestors.push(parsed.flowParentKey);
   }
 
-  const isDateRange = parsed.key === "gap"
-    ? hasDateRangeSibling(lines, lineIdx, lineIndent, parsed.flowObjectBody)
-    : false;
+  const siblingType =
+    parsed.key === "gap" || parsed.key === "field"
+      ? getSiblingType(lines, lineIdx, lineIndent, isCurrentDash, parsed.flowObjectBody)
+      : null;
 
-  const allOptions = getOptionsForKey(parsed.key, ancestors, mode, { isDateRange });
+  // 3. Indexed Solr field autocomplete for dashboard field / expression / sort positions
+  if (mode !== "flow") {
+    // 3a. Direct `field:` value
+    if (parsed.key === "field" && schemaFields && schemaFields.length > 0) {
+      let quoteChar = null;
+      let currentValue = parsed.rawVal;
+      if (
+        (currentValue.startsWith('"') && currentValue.endsWith('"') && currentValue.length >= 2) ||
+        (currentValue.startsWith("'") && currentValue.endsWith("'") && currentValue.length >= 2)
+      ) {
+        quoteChar = currentValue[0];
+        currentValue = currentValue.slice(1, -1);
+      } else if (currentValue.startsWith('"') || currentValue.startsWith("'")) {
+        quoteChar = currentValue[0];
+        currentValue = currentValue.slice(1);
+      }
+      return buildFieldResult(
+        "field",
+        currentValue,
+        parsed.replaceStart,
+        parsed.replaceEnd,
+        preferredGroupsForFieldKey(ancestors, siblingType),
+        [],
+        { quoteChar, needsLeadingSpace: parsed.needsLeadingSpace }
+      );
+    }
+
+    // 3b. Inside aggregation call in `expr:`, `metric:`, or `derived:` (e.g. `sum(num_revenue)`)
+    if (EXPR_FIELD_KEYS.has(parsed.key) && schemaFields && schemaFields.length > 0) {
+      const valStartCol = Math.max(0, parsed.replaceStart - lineStart);
+      if (col >= valStartCol) {
+        const beforeCursorInVal = codeLine.slice(valStartCol, col);
+        const callMatch = beforeCursorInVal.match(AGG_CALL_BEFORE_CURSOR_RE);
+        if (callMatch) {
+          const fnName = callMatch[1].toLowerCase();
+          const typedBefore = callMatch[2];
+          const afterCursor = codeLine.slice(col);
+          const restMatch = afterCursor.match(/^[A-Za-z0-9_]*/);
+          const typedAfter = restMatch ? restMatch[0] : "";
+          const tokenStart = pos - typedBefore.length;
+          const tokenEnd = pos + typedAfter.length;
+          const fullToken = typedBefore + typedAfter;
+          const pref = NUM_AGG_FUNCS.has(fnName)
+            ? ["num"]
+            : DISTINCT_AGG_FUNCS.has(fnName)
+              ? ["dim", "key", "hier"]
+              : [];
+          return buildFieldResult(`${parsed.key} (${fnName})`, fullToken, tokenStart, tokenEnd, pref);
+        }
+      }
+    }
+
+    // 3c. `default_sort:` / `sort:` (field name in first token, `desc`/`asc` in second token)
+    if (SORT_FIELD_KEYS.has(parsed.key)) {
+      let innerStart = parsed.replaceStart;
+      let innerEnd = parsed.replaceEnd;
+      let innerText = parsed.rawVal;
+      if (
+        (innerText.startsWith('"') && innerText.endsWith('"') && innerText.length >= 2) ||
+        (innerText.startsWith("'") && innerText.endsWith("'") && innerText.length >= 2)
+      ) {
+        innerStart += 1;
+        innerEnd -= 1;
+        innerText = innerText.slice(1, -1);
+      } else if (innerText.startsWith('"') || innerText.startsWith("'")) {
+        innerStart += 1;
+        innerText = innerText.slice(1);
+      }
+
+      if (pos >= innerStart && pos <= innerEnd + 1) {
+        const relPos = Math.max(0, Math.min(pos - innerStart, innerText.length));
+        const firstSpace = innerText.search(/\s/);
+        if (firstSpace === -1 || relPos <= firstSpace) {
+          if (schemaFields && schemaFields.length > 0) {
+            const fieldToken = firstSpace === -1 ? innerText : innerText.slice(0, firstSpace);
+            const extras =
+              parsed.key === "default_sort" ? [{ name: "score", group: "key", type: "relevance" }] : [];
+            return buildFieldResult(
+              parsed.key,
+              fieldToken,
+              innerStart,
+              innerStart + fieldToken.length,
+              ["num", "date", "dim"],
+              extras,
+              { needsLeadingSpace: parsed.needsLeadingSpace }
+            );
+          }
+        } else {
+          // Cursor is in the sort direction token (`desc` / `asc`)
+          const dirSlice = innerText.slice(firstSpace);
+          const wsLen = dirSlice.match(/^\s*/)[0].length;
+          const dirToken = dirSlice.slice(wsLen).split(/\s/)[0];
+          const dirStart = innerStart + firstSpace + wsLen;
+          const dirEnd = dirStart + dirToken.length;
+          const { options, exactMatch } = filterAndRankOptions(["desc", "asc"], dirToken);
+          if (options.length > 0) {
+            return {
+              kind: "enum",
+              key: `${parsed.key} (dir)`,
+              lineIdx,
+              currentValue: dirToken,
+              exactMatch,
+              options,
+              optionMeta: null,
+              quoteChar: null,
+              replaceStart: dirStart,
+              replaceEnd: dirEnd,
+              needsLeadingSpace: false,
+              anchorPos: dirStart,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Fixed-option enum autocomplete
+  const allOptions = getOptionsForKey(parsed.key, ancestors, mode, {
+    isDateRange: siblingType === "date_range",
+  });
   if (!allOptions || allOptions.length === 0) return null;
 
   let quoteChar = null;
@@ -418,30 +884,17 @@ export function getYamlAutocompleteContext(text, cursorPos, target = null) {
     currentValue = currentValue.slice(1);
   }
 
-  const needle = currentValue.trim().toLowerCase();
-  const exactMatch = allOptions.find((o) => o.toLowerCase() === needle) || null;
-
-  let options;
-  if (!needle || exactMatch) {
-    // When empty or already an exact valid option (e.g. `currency: EUR`), show all valid options
-    // so the user can immediately switch to another option (e.g. `USD`).
-    options = [...allOptions];
-  } else {
-    const prefixMatches = allOptions.filter((o) => o.toLowerCase().startsWith(needle));
-    const substrMatches = allOptions.filter(
-      (o) => !o.toLowerCase().startsWith(needle) && o.toLowerCase().includes(needle)
-    );
-    options = [...prefixMatches, ...substrMatches];
-  }
-
+  const { options, exactMatch } = filterAndRankOptions(allOptions, currentValue);
   if (options.length === 0) return null;
 
   return {
+    kind: "enum",
     key: parsed.key,
     lineIdx,
     currentValue,
     exactMatch,
     options,
+    optionMeta: null,
     quoteChar,
     replaceStart: parsed.replaceStart,
     replaceEnd: parsed.replaceEnd,

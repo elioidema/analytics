@@ -102,8 +102,6 @@ export default {
   "drawer.inlineAdd.presets": "Add preset at end of presets",
   "drawer.inlineAdd.columns": "Add column at end of columns",
   "drawer.autocompleteHint": "Enter / Tab to select · Esc to close",
-  "drawer.indexedFields": "Indexed Fields ({n}) — click to insert",
-  "drawer.fieldChipTooltip": "{name} ({type}) — click to insert",
   "drawer.discardTooltip": "Close without applying edits",
   "drawer.resetTooltip": "Revert all unsaved dashboard edits",
   "drawer.removeTooltip": "Remove component",

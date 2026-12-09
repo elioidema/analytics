@@ -102,8 +102,6 @@ export default {
   "drawer.inlineAdd.presets": "Voorinstelling toevoegen aan einde van presets",
   "drawer.inlineAdd.columns": "Kolom toevoegen aan einde van columns",
   "drawer.autocompleteHint": "Enter / Tab om te kiezen · Esc om te sluiten",
-  "drawer.indexedFields": "Geïndexeerde velden ({n}) — klik om in te voegen",
-  "drawer.fieldChipTooltip": "{name} ({type}) — klik om in te voegen",
   "drawer.discardTooltip": "Sluiten zonder wijzigingen toe te passen",
   "drawer.resetTooltip": "Alle niet-opgeslagen dashboardwijzigingen terugzetten",
   "drawer.removeTooltip": "Onderdeel verwijderen",

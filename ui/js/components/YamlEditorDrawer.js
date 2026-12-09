@@ -56,7 +56,6 @@ export function YamlEditorDrawer({
   const [text, setText] = useState("");
   const [parseError, setParseError] = useState(null);
   const [statusMsg, setStatusMsg] = useState("");
-  const [showFields, setShowFields] = useState(false);
   const [ac, setAc] = useState(null);
   const [acIndex, setAcIndex] = useState(0);
   const [caretLine, setCaretLine] = useState(-1);
@@ -141,7 +140,7 @@ export function YamlEditorDrawer({
       if (ro) ro.disconnect();
       window.removeEventListener("resize", syncEditorMetrics);
     };
-  }, [target, showFields, syncEditorMetrics]);
+  }, [target, syncEditorMetrics]);
 
   // Keep active autocomplete option scrolled into view
   useEffect(() => {
@@ -221,7 +220,7 @@ export function YamlEditorDrawer({
       if (e.key === "Escape") {
         e.preventDefault();
         if (acRef.current) {
-          dismissedSigRef.current = `${acRef.current.lineIdx}:${acRef.current.key}`;
+          dismissedSigRef.current = `${acRef.current.lineIdx}:${acRef.current.key}:${acRef.current.anchorPos}`;
           setAc(null);
           return;
         }
@@ -244,13 +243,13 @@ export function YamlEditorDrawer({
     const lineIdx = docText.slice(0, cursorPos).split("\n").length - 1;
     setCaretLine(lineIdx);
 
-    const ctx = getYamlAutocompleteContext(docText, cursorPos, target);
+    const ctx = getYamlAutocompleteContext(docText, cursorPos, target, schemaFields || []);
     if (!ctx) {
       dismissedSigRef.current = null;
       setAc(null);
       return;
     }
-    const sig = `${ctx.lineIdx}:${ctx.key}`;
+    const sig = `${ctx.lineIdx}:${ctx.key}:${ctx.anchorPos}`;
     if (!force && dismissedSigRef.current === sig) {
       setAc(null);
       return;
@@ -283,7 +282,7 @@ export function YamlEditorDrawer({
     if (!ac) return;
     const el = textareaRef.current;
     const { nextText, nextCursorPos } = applyYamlAutocomplete(text, ac, option);
-    dismissedSigRef.current = `${ac.lineIdx}:${ac.key}`;
+    dismissedSigRef.current = `${ac.lineIdx}:${ac.key}:${ac.anchorPos}`;
     handleTextChange(nextText, nextCursorPos, { suppressAutocomplete: true });
     requestAnimationFrame(() => {
       if (!el) return;
@@ -349,7 +348,7 @@ export function YamlEditorDrawer({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        dismissedSigRef.current = `${ac.lineIdx}:${ac.key}`;
+        dismissedSigRef.current = `${ac.lineIdx}:${ac.key}:${ac.anchorPos}`;
         setAc(null);
         return;
       }
@@ -478,7 +477,8 @@ export function YamlEditorDrawer({
         ? aboveTop
         : Math.max(4, Math.min(belowTop, editorMetrics.clientHeight - 60));
     const rawLeft = editorMetrics.paddingLeft + anchorCol * editorMetrics.charWidth - scrollPos.left;
-    const left = Math.max(8, Math.min(rawLeft, Math.max(8, editorMetrics.clientWidth - 210)));
+    const menuWidth = ac.kind === "field" ? 280 : 210;
+    const left = Math.max(8, Math.min(rawLeft, Math.max(8, editorMetrics.clientWidth - menuWidth)));
     acStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px;`;
   }
 
@@ -505,30 +505,6 @@ export function YamlEditorDrawer({
             ${tr("common.close")}
           </button>
         </div>
-
-        <!-- Live Schema Field Picker (from Solr /admin/luke) -->
-        ${schemaFields && schemaFields.length > 0 && html`
-          <div class="field-picker">
-            <div class="field-picker-hdr" onClick=${() => setShowFields((v) => !v)}>
-              <span>${tr("drawer.indexedFields", { n: schemaFields.length })}</span>
-              <span>${showFields ? "▾" : "▸"}</span>
-            </div>
-            ${showFields && html`
-              <div class="field-chips">
-                ${schemaFields.map((f) => html`
-                  <button
-                    key=${f.name}
-                    class="field-chip field-chip-${f.group}"
-                    onClick=${() => insertAtCursor(f.name)}
-                    title=${tr("drawer.fieldChipTooltip", { name: f.name, type: f.type })}
-                  >
-                    ${f.name}
-                  </button>
-                `)}
-              </div>
-            `}
-          </div>
-        `}
 
         <!-- Body -->
         <div class="drawer-body">
@@ -594,10 +570,10 @@ export function YamlEditorDrawer({
               </div>
             `}
 
-            <!-- Fixed-Option YAML Autocomplete Dropdown -->
+            <!-- Fixed-Option & Indexed-Field YAML Autocomplete Dropdown -->
             ${ac && acStyle && html`
               <div
-                class="yaml-ac-menu"
+                class="yaml-ac-menu ${ac.kind === "field" ? "yaml-ac-menu-wide" : ""}"
                 style=${acStyle}
                 role="listbox"
                 aria-label=${ac.key}
@@ -611,6 +587,7 @@ export function YamlEditorDrawer({
                   ${ac.options.map((opt, idx) => {
                     const isActive = idx === acIndex;
                     const isCurrent = ac.exactMatch === opt;
+                    const meta = ac.optionMeta?.[opt] || null;
                     return html`
                       <button
                         key=${opt}
@@ -618,6 +595,7 @@ export function YamlEditorDrawer({
                         role="option"
                         aria-selected=${isActive}
                         class="yaml-ac-item ${isActive ? "active" : ""} ${isCurrent ? "current" : ""}"
+                        title=${meta ? `${opt} (${meta.type})` : opt}
                         onMouseEnter=${() => setAcIndex(idx)}
                         onMouseDown=${(e) => {
                           e.preventDefault();
@@ -625,7 +603,10 @@ export function YamlEditorDrawer({
                         }}
                       >
                         <span class="yaml-ac-opt">${opt}</span>
-                        ${isCurrent && html`<span class="yaml-ac-check" aria-hidden="true">✓</span>`}
+                        <span class="yaml-ac-right">
+                          ${meta && html`<span class="yaml-ac-group yaml-ac-group-${meta.group}">${meta.group}</span>`}
+                          ${isCurrent && html`<span class="yaml-ac-check" aria-hidden="true">✓</span>`}
+                        </span>
                       </button>
                     `;
                   })}

@@ -367,3 +367,132 @@ test("findAddableSections and insertSectionItem cover trailing comments, empty s
   // flow.yaml never shows inline section add buttons
   assert.deepEqual(findAddableSections("mode: swap\nmapping:\n  id: col_id\n", { mode: "flow" }), []);
 });
+
+test("autocomplete suggests indexed fields for field:, fields: arrays/lists, expressions, sort, and preset filters", () => {
+  const schemaFields = [
+    { name: "dim_brand", group: "dim", type: "string" },
+    { name: "dim_region", group: "dim", type: "string" },
+    { name: "hier_category", group: "hier", type: "string" },
+    { name: "num_price", group: "num", type: "pdouble" },
+    { name: "num_revenue", group: "num", type: "pdouble" },
+    { name: "dt_order_date", group: "date", type: "pdate" },
+    { name: "txt_title", group: "text", type: "text_general" },
+    { name: "rollup_id", group: "key", type: "string" },
+  ];
+
+  const yaml = [
+    "default_search:",
+    '  fields: ["txt_title^3", "_text_"]',
+    "default_rollup:",
+    "  field: rollup_id",
+    '  sort: "num_revenue desc"',
+    "presets:",
+    '  - { id: p1, filters: { dim_brand: ["Sony"] }, hierFilter: { hier_category: "0/Tech" } }',
+    "kpis:",
+    '  - { id: rev, expr: "sum(num_revenue)", format: currency }',
+    '  - { id: p95, expr: "percentile(num_price, 95)", format: currency }',
+    '  - { id: uniq, expr: "distinct(dim_brand)", format: integer }',
+    '  - { id: margin, derived: "sum(num_price) / sum(num_rev)", format: percent }',
+    '  - { id: cnt, expr: "count()", format: integer }',
+    "facets:",
+    "  - field: hier_category",
+    "    type: hierarchy",
+    "  - field: dt_order_date",
+    "    type: date_range",
+    "  - field: num_price",
+    "    type: range",
+    "  - field: dim_brand",
+    '    metric: "sum()"',
+    "records_table:",
+    '  default_sort: "num_revenue desc"',
+    "  columns:",
+    "    - { field: txt_title, label: Product }",
+  ].join("\n");
+
+  const target = { mode: "dashboard" };
+
+  // 1. `default_search.fields` inline array preserves quotes and `^3` boost
+  const ctxSearchField = getYamlAutocompleteContext(yaml, yaml.indexOf("txt_title^3") + 4, target, schemaFields);
+  assert.ok(ctxSearchField);
+  assert.equal(ctxSearchField.kind, "field");
+  assert.equal(ctxSearchField.options[0], "_text_");
+  assert.ok(ctxSearchField.options.includes("txt_title"));
+  assert.equal(ctxSearchField.optionMeta.txt_title.group, "text");
+  const replacedSearch = applyYamlAutocomplete(yaml, ctxSearchField, "dim_brand");
+  assert.ok(replacedSearch.nextText.includes('fields: ["dim_brand^3", "_text_"]'));
+
+  // 2. `default_rollup.field` prioritizes key fields (`rollup_id`)
+  const ctxRollupField = getYamlAutocompleteContext(yaml, yaml.indexOf("rollup_id") + 4, target, schemaFields);
+  assert.equal(ctxRollupField.options[0], "rollup_id");
+
+  // 3. `default_sort` offers fields in first token (preserving ` desc`) and `desc`/`asc` in second token
+  const defSortIdx = yaml.indexOf('default_sort: "num_revenue desc"');
+  const ctxSortField = getYamlAutocompleteContext(yaml, defSortIdx + 'default_sort: "num_rev'.length, target, schemaFields);
+  assert.equal(ctxSortField.kind, "field");
+  assert.ok(ctxSortField.options.includes("score"));
+  assert.equal(ctxSortField.exactMatch, "num_revenue");
+  const replacedSort = applyYamlAutocomplete(yaml, ctxSortField, "dt_order_date");
+  assert.ok(replacedSort.nextText.includes('default_sort: "dt_order_date desc"'));
+
+  const ctxSortDir = getYamlAutocompleteContext(yaml, defSortIdx + 'default_sort: "num_revenue de'.length, target, schemaFields);
+  assert.equal(ctxSortDir.kind, "enum");
+  assert.deepEqual(ctxSortDir.options, ["desc", "asc"]);
+  assert.ok(applyYamlAutocomplete(yaml, ctxSortDir, "asc").nextText.includes('default_sort: "num_revenue asc"'));
+
+  // 4. `presets` inline `filters` and `hierFilter` keys
+  const ctxPresetFilter = getYamlAutocompleteContext(yaml, yaml.indexOf("dim_brand: [") + 4, target, schemaFields);
+  assert.equal(ctxPresetFilter.kind, "field");
+  assert.equal(ctxPresetFilter.options[0], "dim_brand");
+  assert.ok(applyYamlAutocomplete(yaml, ctxPresetFilter, "dim_region").nextText.includes('filters: { dim_region: ["Sony"] }'));
+
+  const ctxPresetHier = getYamlAutocompleteContext(yaml, yaml.indexOf("hier_category: \"0/Tech\"") + 4, target, schemaFields);
+  assert.equal(ctxPresetHier.options[0], "hier_category");
+
+  // 5. `expr:` / `derived:` / `metric:` inside aggregation parentheses
+  const ctxSum = getYamlAutocompleteContext(yaml, yaml.indexOf("sum(num_revenue)") + 8, target, schemaFields);
+  assert.equal(ctxSum.kind, "field");
+  assert.equal(ctxSum.exactMatch, "num_revenue");
+  assert.equal(ctxSum.optionMeta[ctxSum.options[0]].group, "num");
+  assert.ok(applyYamlAutocomplete(yaml, ctxSum, "num_price").nextText.includes('expr: "sum(num_price)"'));
+
+  // `percentile(num_price, 95)`: field token replaces before `, 95`, while `95` does NOT trigger
+  const pctIdx = yaml.indexOf("percentile(num_price, 95)");
+  const ctxPctField = getYamlAutocompleteContext(yaml, pctIdx + "percentile(num_".length, target, schemaFields);
+  assert.ok(ctxPctField);
+  assert.ok(applyYamlAutocomplete(yaml, ctxPctField, "num_revenue").nextText.includes('expr: "percentile(num_revenue, 95)"'));
+  assert.equal(getYamlAutocompleteContext(yaml, pctIdx + "percentile(num_price, 95".length, target, schemaFields), null);
+
+  // `distinct(...)` prioritizes dim/key/hier fields
+  const ctxDistinct = getYamlAutocompleteContext(yaml, yaml.indexOf("distinct(dim_brand)") + 12, target, schemaFields);
+  assert.equal(ctxDistinct.optionMeta[ctxDistinct.options[0]].group, "dim");
+
+  // `derived:` second call partial filter `sum(num_rev)`
+  const ctxDerivedSecond = getYamlAutocompleteContext(yaml, yaml.indexOf("sum(num_rev)") + "sum(num_rev".length, target, schemaFields);
+  assert.deepEqual(ctxDerivedSecond.options, ["num_revenue"]);
+  assert.ok(applyYamlAutocomplete(yaml, ctxDerivedSecond, "num_revenue").nextText.includes('derived: "sum(num_price) / sum(num_revenue)"'));
+
+  // `count()` takes no field -> null
+  assert.equal(getYamlAutocompleteContext(yaml, yaml.indexOf("count()") + "count(".length, target, schemaFields), null);
+
+  // Empty `metric: "sum()"` shows all fields with `num` first
+  const ctxEmptySum = getYamlAutocompleteContext(yaml, yaml.indexOf('metric: "sum()"') + 'metric: "sum('.length, target, schemaFields);
+  assert.equal(ctxEmptySum.kind, "field");
+  assert.equal(ctxEmptySum.optionMeta[ctxEmptySum.options[0]].group, "num");
+  assert.ok(applyYamlAutocomplete(yaml, ctxEmptySum, "num_revenue").nextText.includes('metric: "sum(num_revenue)"'));
+
+  // 6. Sibling `type:` prioritizes matching group on `field:`
+  const ctxHierFacet = getYamlAutocompleteContext(yaml, yaml.indexOf("  - field: hier_category") + 15, target, schemaFields);
+  assert.equal(ctxHierFacet.options[0], "hier_category");
+
+  const ctxDateFacet = getYamlAutocompleteContext(yaml, yaml.indexOf("  - field: dt_order_date") + 15, target, schemaFields);
+  assert.equal(ctxDateFacet.options[0], "dt_order_date");
+
+  const ctxRangeFacet = getYamlAutocompleteContext(yaml, yaml.indexOf("  - field: num_price") + 15, target, schemaFields);
+  assert.equal(ctxRangeFacet.optionMeta[ctxRangeFacet.options[0]].group, "num");
+
+  // 7. Block list under `fields:`
+  const blockFields = "default_search:\n  fields:\n    - txt_ti\n";
+  const ctxBlockField = getYamlAutocompleteContext(blockFields, blockFields.indexOf("txt_ti") + 6, target, schemaFields);
+  assert.deepEqual(ctxBlockField.options, ["txt_title"]);
+  assert.equal(applyYamlAutocomplete(blockFields, ctxBlockField, "txt_title").nextText, "default_search:\n  fields:\n    - txt_title\n");
+});
