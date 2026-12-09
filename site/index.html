@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FacetDash — Faceted Search and Dashboards for Local Data</title>
-  <meta name="description" content="Index CSV, JSONL, SQL, or Web API streams into Apache Solr and explore them through YAML-defined faceted dashboards. Runs in a single Java 21 process." />
+  <title>FacetDash — Faceted Search, Multi-Fact Analytics &amp; Dashboards</title>
+  <meta name="description" content="Index CSV, JSONL, SQL/JDBC tables, multi-fact mixed-grain datasets, or live API streams into Apache Solr and explore them through YAML-defined faceted dashboards. Single Java 21 process." />
   <link rel="canonical" href="https://facetda.sh/" />
-  <meta property="og:title" content="FacetDash — Faceted Search and Dashboards for Local Data" />
-  <meta property="og:description" content="Portable faceted search and real-time analytics workbench powered by Apache Solr and a zero-build YAML dashboard UI. JDK 21 only." />
+  <meta property="og:title" content="FacetDash — Faceted Search, Multi-Fact Analytics &amp; Dashboards" />
+  <meta property="og:description" content="Portable faceted search, multi-fact mixed-grain analytics, real-time SSE streaming, and incremental JDBC sync powered by Apache Solr and a zero-build YAML UI. JDK 21 only." />
   <meta property="og:url" content="https://facetda.sh/" />
   <meta property="og:image" content="https://facetda.sh/assets/sales-explorer.png" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -24,6 +24,7 @@
         </a>
         <nav class="nav-links">
           <a class="hide-sm" href="#overview">Overview</a>
+          <a class="hide-sm" href="#samples">Samples</a>
           <a class="hide-sm" href="#layout">Layout</a>
           <a class="hide-sm" href="#quickstart">Quick start</a>
           <a class="hide-sm" href="#benchmarks">Benchmarks</a>
@@ -35,13 +36,14 @@
 
     <section class="hero">
       <div class="container">
-        <h1>Faceted search and dashboards for local data.</h1>
+        <h1>Faceted search and real-time analytics for local data.</h1>
         <p class="hero-sub">
-          FacetDash indexes CSV, JSONL, SQL tables, or live API streams into Apache Solr and serves a browser UI for
-          filtering, grouping, and charting. Download and run in a single Java 21 process — configured with plain YAML files.
+          FacetDash indexes CSV, JSONL, SQL tables, multi-fact mixed-grain datasets, or live API streams into Apache Solr
+          and serves a browser UI for filtering, grouping, and charting. Download and run in a single Java 21 process —
+          configured with plain YAML files.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/elioidema/facetdash/releases/latest" target="_blank" rel="noopener">Download v0.1.0-alpha.2</a>
+          <a class="btn btn-primary" href="https://github.com/elioidema/facetdash/releases/latest" target="_blank" rel="noopener">Download Latest Release</a>
           <a class="btn btn-secondary" href="#quickstart">Quick start</a>
           <a class="btn btn-secondary" href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">Source on GitHub</a>
         </div>
@@ -49,10 +51,12 @@
         <div class="viewer" id="screenshots">
           <div class="tabs" role="tablist">
             <button class="tab-btn active" role="tab" aria-selected="true" data-showcase-tab="explorer">Explorer</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="finance">Multi-fact finance</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="stream">Live stream</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="jdbc">SQL / JDBC</button>
             <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="editor">YAML editor</button>
-            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="rollups">SKU rollups &amp; matrix</button>
-            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="stacked">Filtered charts</button>
             <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="helpdesk">Search &amp; i18n (NL)</button>
+            <button class="tab-btn" role="tab" aria-selected="false" data-showcase-tab="rollups">SKU rollups</button>
           </div>
 
           <div class="showcase-panel active" data-showcase-panel="explorer">
@@ -62,24 +66,31 @@
             </figure>
           </div>
 
+          <div class="showcase-panel" data-showcase-panel="finance">
+            <figure class="shot">
+              <img src="assets/finance-multifact.png" alt="Multi-fact Actuals vs Monthly Budget dashboard with scoped Vendor: AWS (actuals) refinement pill, variance KPIs, and conformed org hierarchy" />
+              <figcaption><strong>Multi-fact mixed-grain analytics:</strong> daily/team/GL actuals alongside monthly/department budgets in one Solr core with shared <code>hierarchies.yaml</code> rollups, fact-scoped filters (<code>Vendor: AWS (actuals)</code>), and independent <code>count(&lt;field&gt;)</code> metrics.</figcaption>
+            </figure>
+          </div>
+
+          <div class="showcase-panel" data-showcase-panel="stream">
+            <figure class="shot">
+              <img src="assets/wikimedia-live.png" alt="Real-time Wikimedia live edits dashboard showing top active wikis, event type donut chart, and live editor activity" />
+              <figcaption><strong>Real-time JSONL-over-stdio streaming:</strong> live Wikipedia &amp; Wikidata SSE events flushed every 2 seconds via <code>softCommit</code> with zero API keys or external broker.</figcaption>
+            </figure>
+          </div>
+
+          <div class="showcase-panel" data-showcase-panel="jdbc">
+            <figure class="shot">
+              <img src="assets/jdbc-store.png" alt="Incremental H2 SQL music store dashboard with catalog hierarchy, invoice rollup toggle, monthly sales, top artists, and media format breakdown" />
+              <figcaption><strong>Incremental SQL / JDBC high-watermark sync:</strong> 7-table relational music store on zero-install H2 (<code>MODE=PostgreSQL</code>) with <code>WHERE updated_at &gt; :watermark</code> delta loads and invoice rollups.</figcaption>
+            </figure>
+          </div>
+
           <div class="showcase-panel" data-showcase-panel="editor">
             <figure class="shot">
               <img src="assets/yaml-editor.png" alt="In-browser YAML editor drawer with contextual field autocomplete dropdown and inline section add button" />
-              <figcaption>Edit any widget, the full dashboard YAML, or <code>flow.yaml</code> in the browser with live option &amp; indexed-field autocomplete, inline <code>+</code> section buttons, and direct save to disk.</figcaption>
-            </figure>
-          </div>
-
-          <div class="showcase-panel" data-showcase-panel="rollups">
-            <figure class="shot">
-              <img src="assets/brand-deep-dive.png" alt="SKU rollup view with donut chart, horizontal bar chart, stacked monthly revenue, and brand by region matrix" />
-              <figcaption>Collapse order rows into distinct SKUs at query time, switch matrix metrics, and click cells to filter both axes.</figcaption>
-            </figure>
-          </div>
-
-          <div class="showcase-panel" data-showcase-panel="stacked">
-            <figure class="shot">
-              <img src="assets/stacked-chart.png" alt="Filtered multi-brand view with stacked monthly revenue chart, cross-tab matrix, and rolled-up records" />
-              <figcaption>Combine multi-select OR filters with nested Solr JSON facets to render stacked bar or area time-series charts and export filtered CSVs.</figcaption>
+              <figcaption>Edit any widget, the full dashboard YAML, or <code>flow/*.yaml</code> in the browser with live option &amp; indexed-field autocomplete, inline <code>+</code> section buttons, and direct save to disk.</figcaption>
             </figure>
           </div>
 
@@ -87,6 +98,13 @@
             <figure class="shot">
               <img src="assets/helpdesk-nl.png" alt="Dutch localized helpdesk dashboard showing partial-word search for postgr highlighting PostgreSQL tickets" />
               <figcaption>English &amp; Dutch UI localization, configurable EUR/USD currency, and partial-word full-text search (<code>postgr</code> highlighting <code>PostgreSQL</code> across text fields).</figcaption>
+            </figure>
+          </div>
+
+          <div class="showcase-panel" data-showcase-panel="rollups">
+            <figure class="shot">
+              <img src="assets/brand-deep-dive.png" alt="SKU rollup view with donut chart, horizontal bar chart, stacked monthly revenue, and brand by region matrix" />
+              <figcaption>Collapse order rows into distinct SKUs at query time, switch matrix metrics, and click cells to filter both axes.</figcaption>
             </figure>
           </div>
         </div>
@@ -100,7 +118,7 @@
       <div class="plain-grid">
         <div>
           <h3>Two folders: <code>engine/</code> and <code>projects/</code></h3>
-          <p>The runtime lives in <code>engine/</code> and your data, ingestion configs, and dashboards live in <code>projects/</code> using relative paths. Copy a project folder between Windows, Linux, and macOS as-is.</p>
+          <p>The runtime lives in <code>engine/</code> and your data, ingestion configs, and dashboards live in <code>projects/</code> using relative paths (including <code>${flow_dir}</code> for embedded DBs). Copy a project folder between Windows, Linux, and macOS as-is.</p>
         </div>
 
         <div>
@@ -109,29 +127,107 @@
         </div>
 
         <div>
-          <h3>CSV, JSONL, SQL, and API streams</h3>
-          <p>Load CSV or JSONL files, query Postgres/MySQL/Oracle/SQL Server via JDBC drivers in <code>drivers/</code>, or pipe any REST API / live SSE feed via JSONL-over-stdio (<code>--stdin</code>, <code>--stream</code>, <code>command:</code>).</p>
+          <h3>Multi-fact mixed-grain analytics</h3>
+          <p>Combine daily transactions with monthly budgets in one Solr core via multiple <code>flow/*.yaml</code> files and shared <code>hierarchies.yaml</code> (calendar &amp; CSV lookup) rollups. Fine-grain filters scope automatically while keeping coarser facts aligned at their parent level.</p>
         </div>
 
         <div>
-          <h3>Atomic index swap</h3>
-          <p>With <code>mode: swap</code>, ingestion builds into an inactive Solr slot (<code>slot_a</code> / <code>slot_b</code>) and swaps cores when done, keeping dashboards usable while data reloads.</p>
+          <h3>CSV, JSONL, SQL/JDBC &amp; live streams</h3>
+          <p>Load CSV or JSONL files, sync Postgres/MySQL/Oracle/SQL Server/H2 incrementally with native SQL <code>TIMESTAMP</code> watermarks, or pipe any REST API / live SSE feed over JSONL-over-stdio (<code>--stdin</code>, <code>--stream</code>, <code>command:</code>).</p>
+        </div>
+
+        <div>
+          <h3>Atomic swaps &amp; single-fact reloads</h3>
+          <p>With <code>mode: swap</code>, full reloads build into an inactive Solr slot (<code>slot_a</code> / <code>slot_b</code>) and swap atomically. With <code>mode: replace_fact</code> and <code>--file</code>, refresh a single fact table without touching sibling facts.</p>
         </div>
 
         <div>
           <h3>Live YAML editor with autocomplete</h3>
-          <p>Open the YAML drawer on any KPI, facet, chart, or matrix. Contextual autocomplete suggests valid options and live Solr fields, inline <code>+</code> icons add new items at section ends, and edits apply on close.</p>
+          <p>Open the YAML drawer on any KPI, facet, chart, or matrix. Contextual autocomplete suggests valid options and live Solr fields, inline <code>+</code> icons add new items at section ends, and edits apply automatically on close.</p>
         </div>
 
         <div>
-          <h3>Partial-word search, analytics &amp; i18n</h3>
-          <p>Text-only partial-word search, typeahead, synonyms, and highlighting alongside <code>SUM</code>, <code>AVG</code>, <code>P95</code>, <code>distinct()</code>, ratios, CSV export, EUR/USD currency, and English &amp; Dutch UI.</p>
+          <h3>Partial-word search &amp; rich aggregations</h3>
+          <p>Text-only partial-word search, typeahead, synonyms, and highlighting alongside <code>SUM</code>, <code>AVG</code>, <code>P95</code>, <code>distinct()</code>, <code>count(&lt;field&gt;)</code>, ratios, SKU/invoice rollups, and filtered CSV export.</p>
+        </div>
+
+        <div>
+          <h3>Multi-currency &amp; localized UI</h3>
+          <p>Built-in English and Dutch (<code>en</code> / <code>nl</code>) localization, configurable EUR/USD/GBP currency formatting, and bilingual synthetic data generation across retail, helpdesk, website, and finance domains.</p>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section section-warm" id="layout">
+  <section class="section section-warm" id="samples">
+    <div class="container">
+      <h2>Six ready-to-run sample projects</h2>
+      <p class="section-intro">Every ingestion mode and analytics pattern ships with a working sample under <code>projects/</code> — no external databases or API keys required.</p>
+
+      <div class="sample-grid">
+        <article class="sample-card">
+          <div class="sample-head">
+            <h3><code>demo_retail</code></h3>
+            <span class="sample-badge">5M CSV</span>
+          </div>
+          <p>High-volume e-commerce orders with SKU rollups, stacked monthly trends, presets, and 2D heatmaps.</p>
+          <pre class="sample-cmd">flow generate demo_retail --rows 100000
+flow run demo_retail</pre>
+        </article>
+
+        <article class="sample-card">
+          <div class="sample-head">
+            <h3><code>demo_finance</code></h3>
+            <span class="sample-badge">Multi-Fact</span>
+          </div>
+          <p>36k daily/team/GL actuals + 768 monthly/dept budgets aligned via <code>hierarchies.yaml</code> rollups and scoped filters (EN/NL).</p>
+          <pre class="sample-cmd">flow generate demo_finance --industry finance --rows 36000
+flow run demo_finance</pre>
+        </article>
+
+        <article class="sample-card">
+          <div class="sample-head">
+            <h3><code>demo_wikimedia_live</code></h3>
+            <span class="sample-badge">Live SSE</span>
+          </div>
+          <p>Real-time Wikipedia &amp; Wikidata edits streamed over JSONL-over-stdio with 2s <code>softCommit</code> micro-batches.</p>
+          <pre class="sample-cmd">flow run demo_wikimedia_live --max-events 100</pre>
+        </article>
+
+        <article class="sample-card">
+          <div class="sample-head">
+            <h3><code>demo_jdbc_store</code></h3>
+            <span class="sample-badge">H2 / SQL</span>
+          </div>
+          <p>7-table Chinook-style relational music store on zero-install H2 with incremental high-watermark delta loads.</p>
+          <pre class="sample-cmd">java projects/demo_jdbc_store/flow/sources/StoreDb.java --init
+flow run demo_jdbc_store</pre>
+        </article>
+
+        <article class="sample-card">
+          <div class="sample-head">
+            <h3><code>demo_helpdesk</code></h3>
+            <span class="sample-badge">NL / i18n</span>
+          </div>
+          <p>Dutch support tickets with SLA metrics, resolution hours, EUR formatting, and partial-word search highlighting.</p>
+          <pre class="sample-cmd">flow generate demo_helpdesk --industry helpdesk --language nl --rows 50000
+flow run demo_helpdesk</pre>
+        </article>
+
+        <article class="sample-card">
+          <div class="sample-head">
+            <h3><code>demo_website</code></h3>
+            <span class="sample-badge">Web Traffic</span>
+          </div>
+          <p>Sessions, traffic sources, campaigns, landing pages, bounce rates, and conversion funnel breakdowns.</p>
+          <pre class="sample-cmd">flow generate demo_website --industry website --rows 50000
+flow run demo_website</pre>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="layout">
     <div class="container">
       <h2>Folder layout</h2>
       <p class="section-intro">Upgrade <code>engine/</code> without changing your data, flows, or dashboards inside <code>projects/</code>.</p>
@@ -141,7 +237,7 @@
     </div>
   </section>
 
-  <section class="section" id="quickstart">
+  <section class="section section-warm" id="quickstart">
     <div class="container">
       <h2>Quick start</h2>
       <p class="section-intro">Download the release zip (~72 MB) and run with <strong>JDK 21 only</strong> — no build tools required. Building from source with Gradle is optional.</p>
@@ -157,19 +253,22 @@
           </div>
 
           <div class="code-pane active" data-code-pane="download">
-            <pre class="code-pre"># 1. Download facetdash-0.1.0-alpha.2.zip from GitHub Releases and unzip
-unzip facetdash-0.1.0-alpha.2.zip &amp;&amp; cd facetdash
+            <pre class="code-pre"># 1. Download the latest facetdash-*.zip from GitHub Releases and unzip
+unzip facetdash-*.zip &amp;&amp; cd facetdash
 
 # 2. Start Jetty (Solr + UI on :8080)
 ./engine/bin/start.sh                          # Windows: .\engine\bin\start.cmd
 
-# 3. Generate a demo dataset and ingest (retail, helpdesk, or website)
-./engine/bin/flow.sh generate demo_retail --rows 100000
-./engine/bin/flow.sh run demo_retail
+# 3. Try any sample project — retail, multi-fact finance, live SSE, or incremental JDBC:
+./engine/bin/flow.sh generate demo_retail --rows 100000 &amp;&amp; ./engine/bin/flow.sh run demo_retail
+./engine/bin/flow.sh generate demo_finance --industry finance --rows 36000 &amp;&amp; ./engine/bin/flow.sh run demo_finance
+./engine/bin/flow.sh run demo_wikimedia_live --max-events 100
 
-# Optional: also try Dutch support tickets
-./engine/bin/flow.sh generate demo_helpdesk --industry helpdesk --language nl --rows 50000
-./engine/bin/flow.sh run demo_helpdesk
+# Incremental SQL high-watermark demo (zero-install H2):
+java projects/demo_jdbc_store/flow/sources/StoreDb.java --init
+./engine/bin/flow.sh run demo_jdbc_store
+java projects/demo_jdbc_store/flow/sources/StoreDb.java --append 250
+./engine/bin/flow.sh run demo_jdbc_store       # ingests strictly the 250 new rows
 
 # 4. Open http://localhost:8080/</pre>
           </div>
@@ -197,6 +296,7 @@ cd build/dist/facetdash
               <button class="code-tab" data-code-tab="jsonl">JSONL</button>
               <button class="code-tab" data-code-tab="jdbc">SQL / JDBC</button>
               <button class="code-tab" data-code-tab="stream">API / Stream</button>
+              <button class="code-tab" data-code-tab="multifact">Multi-Fact</button>
             </div>
             <button class="copy-btn" data-copy-btn>Copy</button>
           </div>
@@ -232,37 +332,83 @@ mapping:
           <div class="code-pane" data-code-pane="jdbc">
             <pre class="code-pre">mode: upsert
 jdbc:
-  url: "jdbc:postgresql://localhost:5432/retail"
-  user: "${env:DB_USER}"
-  password: "${env:DB_PASS}"
-  watermark_column: "updated_at"
+  # Works with PostgreSQL, MySQL, Oracle, SQL Server, or embedded H2 (${flow_dir}):
+  url: "jdbc:h2:file:${flow_dir}/sources/music_store;MODE=PostgreSQL;ACCESS_MODE_DATA=r"
+  user: "${env:DB_USER:-sa}"
+  password: "${env:DB_PASS:-}"
+  watermark_column: "updated_at"               # ISO timestamps bound as SQL TIMESTAMP
+  watermark_initial: "2020-01-01 00:00:00"
   query: |
-    SELECT o.order_id, p.brand, o.unit_price, o.qty, o.updated_at
-    FROM orders o JOIN products p ON o.sku = p.sku
-    WHERE o.updated_at &gt; :watermark
+    SELECT il.line_id, i.invoice_id, g.name AS genre, il.unit_price, il.quantity, i.updated_at
+    FROM invoice_lines il
+    JOIN invoices i ON i.invoice_id = il.invoice_id
+    JOIN tracks t   ON t.track_id   = il.track_id
+    JOIN albums al  ON al.album_id  = t.album_id
+    JOIN artists ar ON ar.artist_id = al.artist_id
+    JOIN genres g   ON g.genre_id   = ar.genre_id
+    WHERE i.updated_at &gt; :watermark
 mapping:
-  id: "${order_id}"
-  dim_brand: "${brand}"
-  num_revenue: "double(unit_price) * long(qty)"</pre>
+  id: "LINE-${line_id}"
+  rollup_id: "INV-${invoice_id}"
+  dim_genre: "${genre}"
+  num_line_total: "double(unit_price) * long(quantity)"</pre>
           </div>
 
           <div class="code-pane" data-code-pane="stream">
-            <pre class="code-pre"># Pipe any REST API or live SSE stream into flow via JSONL-over-stdio
-curl -sfH "Authorization: Bearer $API_TOKEN" "https://api.example.com/v1/orders" \
-  | jq -c '.items[]' \
-  | ./engine/bin/flow.sh run my_project --stdin
+            <pre class="code-pre"># Declare a reusable streaming command in flow/flow.yaml (no API key needed):
+mode: upsert
+command:
+  exec: ["java", "sources/StreamWikimedia.java"]
+stream:
+  enabled: true
+  flush_interval_ms: 2000
+  flush_batch_size: 100
+mapping:
+  id: "${meta.id}"
+  hier_wiki: "hierarchy(server_name, type)"
+  num_bytes_delta: "double(length.new) - double(length.old)"
+  dt_event_time: "${meta.dt}"
 
-# Or stream near-real-time events with 2-second softCommit
+# Or pipe any REST API / SSE feed directly via --stdin --stream:
 curl -sN "https://stream.wikimedia.org/v2/stream/recentchange" \
   | sed -n 's/^data: //p' \
-  | ./engine/bin/flow.sh run wiki_live --stdin --stream --flush-ms 2000</pre>
+  | ./engine/bin/flow.sh run demo_wikimedia_live --stdin --stream --flush-ms 2000</pre>
+          </div>
+
+          <div class="code-pane" data-code-pane="multifact">
+            <pre class="code-pre"># flow/hierarchies.yaml — shared calendar &amp; CSV lookup rollups across facts
+hierarchies:
+  period:
+    type: calendar
+    levels: [year, quarter, month, day]
+    field: hier_period
+    emit_dims: { year: dim_year, quarter: dim_quarter, month: dim_month }
+  org:
+    type: lookup
+    file: "sources/org_hierarchy.csv"
+    levels: [division, department, team]
+    field: hier_org
+    emit_dims: { division: dim_division, department: dim_department, team: dim_team }
+
+# flow/budget.yaml — reload monthly budget independently with --file budget.yaml
+fact: budget
+mode: replace_fact
+csv:
+  file: "sources/budget.csv"
+hierarchies:
+  period: { source: "month", grain: "month" }
+  org:    { source: "department", grain: "department" }
+mapping:
+  id: "${budget_id}"
+  dt_month: "isoDate(month, 'yyyy-MM')"
+  num_budget: "double(budget_amount)"</pre>
           </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section section-warm" id="benchmarks">
+  <section class="section" id="benchmarks">
     <div class="container">
       <h2>Benchmarks</h2>
       <p class="section-intro">Measured on a single laptop JVM (<code>-Xmx3g</code>) with 5,000,000 indexed retail rows (0.98 GB index on disk using off-heap DocValues).</p>
@@ -310,6 +456,7 @@ curl -sN "https://stream.wikimedia.org/v2/stream/recentchange" \
           <a href="https://github.com/elioidema/facetdash/releases" target="_blank" rel="noopener">Releases</a>
           <a href="https://github.com/elioidema/facetdash" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/elioidema/facetdash#readme" target="_blank" rel="noopener">README</a>
+          <a href="#samples">Samples</a>
           <a href="#quickstart">Quick start</a>
         </div>
       </div>
