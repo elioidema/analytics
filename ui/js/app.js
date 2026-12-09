@@ -158,23 +158,40 @@ function App() {
       .catch((e) => setError(e.message));
   }, []);
 
+  const selectProject = useCallback((nextProject) => {
+    setProject(nextProject);
+    setDashboards([]);
+    setDashFile("");
+    setDashboard(null);
+    setSavedDashboard(null);
+    setIsDirty(false);
+    setNavState(null);
+    setResult(null);
+    setEditorTarget(null);
+    setSuggestions(null);
+  }, []);
+
   // 2. Discover dashboards, flow.yaml, and indexed schema fields whenever project changes
   useEffect(() => {
     if (!project) return;
+    let cancelled = false;
     setError(null);
     setFlowError(null);
     loadFlowYaml(project)
-      .then((txt) => setFlowYamlText(txt))
+      .then((txt) => { if (!cancelled) setFlowYamlText(txt); })
       .catch((e) => {
-        setFlowYamlText("");
-        setFlowError(e.message);
+        if (!cancelled) {
+          setFlowYamlText("");
+          setFlowError(e.message);
+        }
       });
     listSchemaFields(project)
-      .then((fields) => setSchemaFields(fields))
-      .catch(() => setSchemaFields([]));
+      .then((fields) => { if (!cancelled) setSchemaFields(fields); })
+      .catch(() => { if (!cancelled) setSchemaFields([]); });
 
     listDashboards(project)
       .then((files) => {
+        if (cancelled) return;
         setDashboards(files);
         const requested = initialUrl.current.dashFile;
         if (requested && files.includes(requested)) {
@@ -184,15 +201,19 @@ function App() {
           setDashFile(files[0] || "");
         }
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => { if (!cancelled) setError(e.message); });
+
+    return () => { cancelled = true; };
   }, [project]);
 
   // 3. Load dashboard YAML/JSON when selected
   useEffect(() => {
-    if (!project || !dashFile) return;
+    if (!project || !dashFile || !dashboards.includes(dashFile)) return;
+    let cancelled = false;
     setError(null);
     loadDashboard(project, dashFile)
       .then((spec) => {
+        if (cancelled) return;
         setDashboard(spec);
         setSavedDashboard(spec);
         setIsDirty(false);
@@ -226,8 +247,10 @@ function App() {
           }
         }
       })
-      .catch((e) => setError(e.message));
-  }, [project, dashFile]);
+      .catch((e) => { if (!cancelled) setError(e.message); });
+
+    return () => { cancelled = true; };
+  }, [project, dashFile, dashboards]);
 
   // 3b. Support browser Back / Forward navigation
   useEffect(() => {
@@ -236,7 +259,7 @@ function App() {
       if (parsed.project && parsed.project !== project) {
         pendingUrlNav.current = parsed.nav;
         initialUrl.current.dashFile = parsed.dashFile;
-        setProject(parsed.project);
+        selectProject(parsed.project);
       } else if (parsed.dashFile && parsed.dashFile !== dashFile) {
         pendingUrlNav.current = parsed.nav;
         setDashFile(parsed.dashFile);
@@ -248,7 +271,7 @@ function App() {
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [project, dashFile, dashboard]);
+  }, [project, dashFile, dashboard, selectProject]);
 
   // 3c. Close topbar tools menu on outside click or Escape
   useEffect(() => {
@@ -729,7 +752,7 @@ function App() {
           <span>FacetDash</span>
         </div>
 
-        <select value=${project} onChange=${(e) => setProject(e.target.value)} title=${t("topbar.projectTitle")}>
+        <select value=${project} onChange=${(e) => selectProject(e.target.value)} title=${t("topbar.projectTitle")}>
           ${projects.map((p) => html`
             <option value=${p.name}>${p.name} (${t("topbar.docsCount", { n: formatValue(p.numDocs, "integer", formatOpts) })})</option>
           `)}
