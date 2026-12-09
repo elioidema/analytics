@@ -194,8 +194,12 @@ val distZip by tasks.registering(Zip::class) {
             exclude("engine/solr/server/logs/**")
             exclude("projects/*/data/index/**")
             exclude("projects/*/data/slot_*/index/**")
-            exclude("projects/*/data/.watermark")
+            exclude("projects/*/data/.watermark*")
             exclude("projects/*/flow/sources/*.csv")
+            exclude("projects/*/flow/sources/*.db")
+            exclude("projects/*/flow/sources/*.mv.db")
+            exclude("projects/*/flow/sources/*.trace.db")
+            exclude("projects/*/flow/drivers/*.jar")
         }
     }
 }

@@ -65,9 +65,15 @@ object JdbcDriverLoader {
         return jars.toList()
     }
 
-    fun openConnection(flowDir: Path, cfg: JdbcConfig): OpenedConnection {
-        val url = EnvInterpolator.resolve(cfg.url)?.trim()
+    internal fun resolveJdbcUrl(flowDir: Path, rawUrl: String?): String {
+        val envResolved = EnvInterpolator.resolve(rawUrl)?.trim()
             ?: error("jdbc.url is required")
+        val normalizedFlowDir = flowDir.toAbsolutePath().normalize().toString().replace('\\', '/')
+        return envResolved.replace("\${flow_dir}", normalizedFlowDir)
+    }
+
+    fun openConnection(flowDir: Path, cfg: JdbcConfig): OpenedConnection {
+        val url = resolveJdbcUrl(flowDir, cfg.url)
         require(url.isNotEmpty()) { "jdbc.url must not be empty" }
 
         val props = Properties()

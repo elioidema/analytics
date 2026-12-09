@@ -271,7 +271,7 @@ class CsvIngestor(
                     String.format(
                         Locale.US,
                         "   URL: %s | FetchSize: %d | Mode: %s%s",
-                        EnvInterpolator.resolve(config.jdbc.url), config.jdbc.fetchSize, mode, wmInfo
+                        JdbcDriverLoader.resolveJdbcUrl(flowDir, config.jdbc.url), config.jdbc.fetchSize, mode, wmInfo
                     )
                 )
             }
@@ -1060,13 +1060,17 @@ class CsvIngestor(
                 if (jdbcCfg.fetchSize > 0) {
                     runCatching { ps.fetchSize = jdbcCfg.fetchSize }
                 }
-                if (hasWatermarkParam && activeWatermark != null) {
-                    // Bind numeric watermark as Long/Double when possible, otherwise String/Timestamp-compatible string
-                    val asLong = activeWatermark.toLongOrNull()
-                    if (asLong != null) {
-                        ps.setLong(1, asLong)
-                    } else {
-                        ps.setString(1, activeWatermark)
+                if (hasWatermarkParam) {
+                    val wm = activeWatermark!!
+                    // Bind numeric or ISO-8601 instant watermarks natively for SQL TIMESTAMP / BIGINT comparisons
+                    val asLong = wm.toLongOrNull()
+                    val asInstant = if (asLong == null && wm.endsWith("Z") && wm.contains('T')) {
+                        runCatching { java.time.Instant.parse(wm) }.getOrNull()
+                    } else null
+                    when {
+                        asLong != null -> ps.setLong(1, asLong)
+                        asInstant != null -> ps.setTimestamp(1, Timestamp.from(asInstant))
+                        else -> ps.setString(1, wm)
                     }
                 }
 
