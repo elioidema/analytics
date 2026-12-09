@@ -115,15 +115,161 @@ body {
 .btn-dark:hover { background: #334155; }
 .btn-dark.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 
-.timing-pill {
-  font-size: 11.5px;
-  background: #1e293b;
-  color: #38bdf8;
-  border: 1px solid #334155;
-  padding: 4px 9px;
-  border-radius: 999px;
-  white-space: nowrap;
+/* Rollup Toggle Switch */
+.rollup-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
+  user-select: none;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #e2e8f0;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  position: relative;
+}
+.rollup-toggle:hover { background: #273449; border-color: #475569; }
+.rollup-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.toggle-track {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: #475569;
+  transition: background 0.15s ease;
+  flex-shrink: 0;
+}
+.toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f8fafc;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s ease;
+}
+.rollup-toggle input:checked + .toggle-track {
+  background: var(--primary);
+}
+.rollup-toggle input:checked + .toggle-track .toggle-thumb {
+  transform: translateX(14px);
+}
+.rollup-toggle input:focus-visible + .toggle-track {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* Topbar Compact Tools Menu */
+.topbar-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.icon-menu-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #cbd5e1;
+  cursor: pointer;
+  padding: 0;
+}
+.icon-menu-btn:hover, .icon-menu-btn.open {
+  background: #334155;
+  color: #f8fafc;
+}
+.menu-dirty-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 0 1.5px #1e293b;
+}
+.topbar-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 220px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
+  padding: 5px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.topbar-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}
+.topbar-menu-item:hover {
+  background: var(--primary-soft);
+  color: #1d4ed8;
+}
+.topbar-menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 4px;
+}
+.menu-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 1px;
+}
+.menu-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+.menu-badge-dirty {
+  font-size: 10px;
+  font-weight: 700;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.menu-check {
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 13px;
 }
 
 /* Main Workspace Layout */
@@ -346,6 +492,12 @@ body {
 }
 
 /* Charts */
+.chart-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .chart-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
@@ -789,7 +941,7 @@ tbody tr:hover { background: #f8fafc; }
   border-radius: 999px;
 }
 
-/* Quick View Presets & Bookmarks Bar */
+/* Presets Bar */
 .presets-bar {
   display: flex;
   flex-wrap: wrap;
@@ -806,7 +958,7 @@ tbody tr:hover { background: #f8fafc; }
 .preset-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: #334155;
@@ -821,7 +973,20 @@ tbody tr:hover { background: #f8fafc; }
   color: var(--primary);
   background: var(--primary-soft);
 }
-.preset-local { border-style: dashed; border-color: #93c5fd; }
+.preset-pill.preset-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.preset-apply-btn {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
 .preset-pin {
   background: #f8fafc;
   color: var(--primary);
@@ -831,13 +996,57 @@ tbody tr:hover { background: #f8fafc; }
 .preset-del {
   background: none;
   border: none;
-  color: #64748b;
+  color: #94a3b8;
   cursor: pointer;
   font-weight: 700;
-  padding: 0 0 0 2px;
+  padding: 0 0 0 3px;
   line-height: 1;
+  font-size: 13px;
 }
 .preset-del:hover { color: var(--danger); }
+.preset-save-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.preset-save-input {
+  padding: 4px 9px;
+  border: 1px solid var(--primary-border);
+  border-radius: 6px;
+  font-size: 12px;
+  width: 170px;
+  background: var(--surface);
+  color: var(--text);
+}
+.preset-save-input:focus {
+  outline: 2px solid var(--primary-border);
+  border-color: var(--primary);
+}
+.preset-save-btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+.preset-notice {
+  font-size: 11.5px;
+  color: #065f46;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.preset-notice-link {
+  background: none;
+  border: none;
+  color: #047857;
+  font-weight: 700;
+  font-size: 11.5px;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+}
 
 /* Custom Date / Numeric Range Micro-Form */
 .custom-range-form {

@@ -190,8 +190,9 @@ export function compileSolrQuery(dashboard, state) {
     }
   }
 
-  // 4. Dashboard Charts (supports line, bar, horizontal_bar, pie, donut, stacked_bar, stacked_area)
+  // 4. Dashboard Charts (supports line, bar, horizontal_bar, pie, donut, stacked_bar, stacked_area, and newline breaks)
   for (const ch of dashboard.charts || []) {
+    if (!ch || ch.type === "newline" || (!ch.id && !ch.facet && ch.newline)) continue;
     const key = `c_${ch.id}`;
     const subFacet = {};
     for (const m of ch.metrics || []) {
@@ -423,8 +424,11 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null) {
     return { def: f, buckets, maxMetric, numBuckets };
   });
 
-  // Parse Charts (including stacked_bar / stacked_area nested series)
-  const charts = (dashboard.charts || []).map((ch) => {
+  // Parse Charts (including stacked_bar / stacked_area nested series and newline breaks)
+  const charts = (dashboard.charts || []).map((ch, chartIndex) => {
+    if (!ch || ch.type === "newline" || (!ch.id && !ch.facet && ch.newline)) {
+      return { isNewline: true, chartIndex };
+    }
     const rawC = facetsRaw[`c_${ch.id}`] || {};
     const seriesOrder = [];
     const seriesSeen = new Set();
@@ -446,7 +450,7 @@ export function parseSolrResponse(dashboard, raw, derivedMap, state = null) {
       }
       return { val: b.val, label, count: b.count, metrics, stackValues };
     });
-    return { def: ch, buckets, stackSeries: seriesOrder };
+    return { def: ch, chartIndex, buckets, stackSeries: seriesOrder };
   });
 
   // Parse 2D Pivots

@@ -22,7 +22,7 @@ export function PivotCard({ pivot, onCellClick, onSingleRefine, onEditYaml }) {
         <div>
           <span>${def.title}</span>
           <span style="margin-left:8px; font-size:11px; color:#64748b; font-weight:400;">
-            ${def.rows.label || def.rows.field} × ${def.cols.label || def.cols.field} (click cell to cross-filter)
+            ${def.rows.label || def.rows.field} × ${def.cols.label || def.cols.field}
           </span>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">

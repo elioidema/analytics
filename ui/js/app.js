@@ -31,7 +31,11 @@ function App() {
   const [editorTarget, setEditorTarget] = useState(null);
   const [navState, setNavState] = useState(null);
   const [customRanges, setCustomRanges] = useState({});
-  const [localBookmarks, setLocalBookmarks] = useState([]);
+  const [activePresetId, setActivePresetId] = useState(null);
+  const [presetFormOpen, setPresetFormOpen] = useState(false);
+  const [presetNameDraft, setPresetNameDraft] = useState("");
+  const [presetNotice, setPresetNotice] = useState("");
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [searchDraft, setSearchDraft] = useState("");
   const [facetSearchDraft, setFacetSearchDraft] = useState({});
   const [result, setResult] = useState(null);
@@ -45,6 +49,9 @@ function App() {
   const [exporting, setExporting] = useState(false);
   const debounceTimers = useRef({});
   const taTimer = useRef(null);
+  const toolsMenuRef = useRef(null);
+  const presetInputRef = useRef(null);
+  const presetNoticeTimer = useRef(null);
 
   // 1. Discover projects from Solr cores on startup (honoring ?p= from URL)
   useEffect(() => {
@@ -104,12 +111,10 @@ function App() {
         setSearchDraft(init.q || "");
         setFacetSearchDraft({});
         setCustomRanges({});
-        try {
-          const saved = JSON.parse(localStorage.getItem(`facetdash_bookmarks::${project}::${dashFile}`) || "[]");
-          setLocalBookmarks(Array.isArray(saved) ? saved : []);
-        } catch {
-          setLocalBookmarks([]);
-        }
+        setActivePresetId(null);
+        setPresetFormOpen(false);
+        setPresetNameDraft("");
+        setPresetNotice("");
         writeUrlState(project, dashFile, init, true);
         // Optional deep-link (?yaml=dashboard | ?yaml=flow | ?yaml=charts:1)
         const yamlParam = initialYamlParam.current;
@@ -152,6 +157,25 @@ function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, [project, dashFile, dashboard]);
+
+  // 3c. Close topbar tools menu on outside click or Escape
+  useEffect(() => {
+    if (!showToolsMenu) return;
+    const onDown = (e) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target)) {
+        setShowToolsMenu(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setShowToolsMenu(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showToolsMenu]);
 
   // 4. Execute Solr JSON Facet query whenever dashboard or navState changes
   useEffect(() => {
@@ -276,37 +300,101 @@ function App() {
       rollup: typeof preset.rollup === "boolean" ? preset.rollup : Boolean(dashboard.default_rollup?.enabled),
       sort: preset.sort || dashboard.records_table?.default_sort || "score desc",
     });
+    setActivePresetId(preset.id || preset.label || null);
     setSearchDraft(next.q || "");
     setNavState(next);
   };
 
-  const saveCurrentBookmark = () => {
-    if (!project || !dashFile || !navState) return;
-    const name = window.prompt("Bookmark name for current view:");
-    if (!name || !name.trim()) return;
-    const entry = {
-      id: `bm_${Date.now()}`,
-      label: name.trim(),
-      q: navState.q || "",
-      filters: navState.filters || {},
-      hierFilter: navState.hierFilter || {},
-      rangeFilters: navState.rangeFilters || {},
-      rollup: Boolean(navState.rollup),
-      sort: navState.sort,
-    };
-    const next = [...localBookmarks, entry];
-    setLocalBookmarks(next);
-    try {
-      localStorage.setItem(`facetdash_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
-    } catch { /* ignore storage quota */ }
+  const openSavePresetForm = () => {
+    const activePr = (dashboard?.presets || []).find((p) => (p.id || p.label) === activePresetId);
+    setPresetNameDraft(activePr ? activePr.label : "");
+    setPresetFormOpen(true);
+    requestAnimationFrame(() => {
+      if (presetInputRef.current) {
+        presetInputRef.current.focus();
+        presetInputRef.current.select();
+      }
+    });
   };
 
-  const removeBookmark = (id) => {
-    const next = localBookmarks.filter((b) => b.id !== id);
-    setLocalBookmarks(next);
-    try {
-      localStorage.setItem(`facetdash_bookmarks::${project}::${dashFile}`, JSON.stringify(next));
-    } catch { /* ignore */ }
+  const handleSavePreset = (e) => {
+    e.preventDefault();
+    if (!dashboard || !navState) return;
+    const label = presetNameDraft.trim();
+    if (!label) return;
+
+    const existing = [...(dashboard.presets || [])];
+    const matchIdx = existing.findIndex((p) => (p.label || "").toLowerCase() === label.toLowerCase());
+
+    const baseSlug = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "preset";
+    let id = matchIdx >= 0 ? (existing[matchIdx].id || baseSlug) : baseSlug;
+    if (matchIdx < 0) {
+      const usedIds = new Set(existing.map((p) => p.id));
+      let n = 2;
+      while (usedIds.has(id)) {
+        id = `${baseSlug}_${n++}`;
+      }
+    }
+
+    const entry = { id, label };
+    if (navState.q && navState.q.trim()) entry.q = navState.q.trim();
+    if (navState.filters && Object.keys(navState.filters).length > 0) {
+      entry.filters = JSON.parse(JSON.stringify(navState.filters));
+    }
+    if (navState.hierFilter && Object.keys(navState.hierFilter).length > 0) {
+      entry.hierFilter = JSON.parse(JSON.stringify(navState.hierFilter));
+    }
+    if (navState.rangeFilters && Object.keys(navState.rangeFilters).length > 0) {
+      entry.rangeFilters = JSON.parse(JSON.stringify(navState.rangeFilters));
+    }
+    const defaultRollup = Boolean(dashboard.default_rollup?.enabled);
+    if (Boolean(navState.rollup) !== defaultRollup) {
+      entry.rollup = Boolean(navState.rollup);
+    }
+    const defaultSort = dashboard.records_table?.default_sort || "score desc";
+    if (navState.sort && navState.sort !== defaultSort) {
+      entry.sort = navState.sort;
+    }
+
+    if (matchIdx >= 0) existing[matchIdx] = entry;
+    else existing.push(entry);
+
+    let nextDash;
+    if (Object.prototype.hasOwnProperty.call(dashboard, "presets")) {
+      nextDash = JSON.parse(JSON.stringify(dashboard));
+      nextDash.presets = existing;
+    } else {
+      nextDash = {};
+      let inserted = false;
+      for (const [k, v] of Object.entries(JSON.parse(JSON.stringify(dashboard)))) {
+        if (!inserted && (k === "default_rollup" || k === "kpis" || k === "facets")) {
+          nextDash.presets = existing;
+          inserted = true;
+        }
+        nextDash[k] = v;
+      }
+      if (!inserted) nextDash.presets = existing;
+    }
+
+    handleApplyDashboard(nextDash);
+    setActivePresetId(id);
+    setPresetFormOpen(false);
+    setPresetNameDraft("");
+    setPresetNotice(
+      matchIdx >= 0
+        ? `Updated preset "${label}" in dashboard YAML (unsaved).`
+        : `Added preset "${label}" to dashboard YAML (unsaved).`
+    );
+    clearTimeout(presetNoticeTimer.current);
+    presetNoticeTimer.current = setTimeout(() => setPresetNotice(""), 6000);
+  };
+
+  const removePreset = (presetKey) => {
+    if (!dashboard) return;
+    const nextDash = JSON.parse(JSON.stringify(dashboard));
+    nextDash.presets = (nextDash.presets || []).filter((p) => (p.id || p.label) !== presetKey);
+    handleApplyDashboard(nextDash);
+    if (activePresetId === presetKey) setActivePresetId(null);
   };
 
   const handleChartClick = useCallback((chartDef, bucket, seriesName = null) => {
@@ -458,6 +546,7 @@ function App() {
 
   const clearAll = () => {
     if (!dashboard) return;
+    setActivePresetId(null);
     setSearchDraft("");
     setFacetSearchDraft({});
     setNavState(createInitialState(dashboard));
@@ -477,6 +566,41 @@ function App() {
     Object.keys(navState.hierFilter).length > 0 ||
     Object.keys(navState.rangeFilters).length > 0
   );
+
+  const defaultRollupEnabled = Boolean(dashboard?.default_rollup?.enabled);
+  const defaultSort = dashboard?.records_table?.default_sort || "score desc";
+  const hasViewChanges = Boolean(
+    navState && (
+      hasFilters ||
+      Boolean(navState.rollup) !== defaultRollupEnabled ||
+      (navState.sort && navState.sort !== defaultSort)
+    )
+  );
+
+  const MAIN_SECTIONS = new Set(["charts", "pivots", "records_table"]);
+  const orderedSections = dashboard
+    ? Object.keys(dashboard).filter((k) => MAIN_SECTIONS.has(k))
+    : [];
+
+  const chartRows = [];
+  if (result?.charts?.length) {
+    let currentRow = [];
+    for (const item of result.charts) {
+      if (item.isNewline) {
+        if (currentRow.length > 0) {
+          chartRows.push(currentRow);
+          currentRow = [];
+        }
+        continue;
+      }
+      currentRow.push(item);
+      if (item.def?.newline) {
+        chartRows.push(currentRow);
+        currentRow = [];
+      }
+    }
+    if (currentRow.length > 0) chartRows.push(currentRow);
+  }
 
   const pageSize = dashboard?.records_table?.page_size || 25;
   const totalPages = result ? Math.max(1, Math.ceil(result.numFound / pageSize)) : 1;
@@ -552,38 +676,89 @@ function App() {
         </form>
 
         ${dashboard?.default_rollup && html`
-          <button
-            class="btn btn-dark ${navState?.rollup ? "active" : ""}"
-            onClick=${() => setNavState((prev) => ({ ...prev, rollup: !prev.rollup, page: 0 }))}
-          >
-            ${dashboard.default_rollup.label || "Rollup"}
-          </button>
+          <label class="rollup-toggle" title=${dashboard.default_rollup.label || "Rollup"}>
+            <input
+              type="checkbox"
+              role="switch"
+              checked=${Boolean(navState?.rollup)}
+              onChange=${(e) => setNavState((prev) => ({ ...prev, rollup: e.target.checked, page: 0 }))}
+            />
+            <span class="toggle-track" aria-hidden="true">
+              <span class="toggle-thumb"></span>
+            </span>
+            <span class="toggle-label">${dashboard.default_rollup.label || "Rollup"}</span>
+          </label>
         `}
 
-        ${dashboard && html`
-          <button
-            class="btn btn-dark"
-            onClick=${() => setEditorTarget({ mode: "dashboard", title: `Full Dashboard (${dashFile})` })}
-            title="Edit complete dashboard YAML"
-          >
-            Dashboard YAML ${isDirty ? "●" : ""}
-          </button>
-        `}
+        ${(dashboard || project) && html`
+          <div class="topbar-menu-wrap" ref=${toolsMenuRef}>
+            <button
+              type="button"
+              class="icon-menu-btn ${showToolsMenu ? "open" : ""}"
+              onClick=${() => setShowToolsMenu((v) => !v)}
+              title="YAML & Diagnostics"
+              aria-haspopup="menu"
+              aria-expanded=${showToolsMenu}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="8" cy="3" r="1.4" />
+                <circle cx="8" cy="8" r="1.4" />
+                <circle cx="8" cy="13" r="1.4" />
+              </svg>
+              ${isDirty && html`<span class="menu-dirty-dot" title="Unsaved dashboard YAML changes"></span>`}
+            </button>
 
-        ${project && html`
-          <button
-            class="btn btn-dark"
-            onClick=${() => setEditorTarget({ mode: "flow", title: "Dataset Mapping (flow.yaml)" })}
-            title="View & edit dataset ingestion mapping (flow.yaml)"
-          >
-            Dataset YAML
-          </button>
-        `}
-
-        ${result && html`
-          <span class="timing-pill" onClick=${() => setShowDiag((v) => !v)} title="Click to toggle Solr Query Diagnostics">
-            Solr ${result.qTime}ms · Total ${roundTripMs}ms
-          </span>
+            ${showToolsMenu && html`
+              <div class="topbar-menu" role="menu">
+                ${dashboard && html`
+                  <button
+                    type="button"
+                    class="topbar-menu-item"
+                    role="menuitem"
+                    onClick=${() => {
+                      setShowToolsMenu(false);
+                      setEditorTarget({ mode: "dashboard", title: `Full Dashboard (${dashFile})` });
+                    }}
+                  >
+                    <span>Dashboard YAML</span>
+                    ${isDirty && html`<span class="menu-badge-dirty">Unsaved</span>`}
+                  </button>
+                `}
+                ${project && html`
+                  <button
+                    type="button"
+                    class="topbar-menu-item"
+                    role="menuitem"
+                    onClick=${() => {
+                      setShowToolsMenu(false);
+                      setEditorTarget({ mode: "flow", title: "Dataset Mapping (flow.yaml)" });
+                    }}
+                  >
+                    <span>Dataset YAML</span>
+                    <span class="menu-meta">flow.yaml</span>
+                  </button>
+                `}
+                ${result && html`
+                  <div class="topbar-menu-sep"></div>
+                  <button
+                    type="button"
+                    class="topbar-menu-item"
+                    role="menuitem"
+                    onClick=${() => {
+                      setShowDiag((v) => !v);
+                      setShowToolsMenu(false);
+                    }}
+                  >
+                    <div>
+                      <div>${showDiag ? "Hide Solr Diagnostics" : "Solr Diagnostics"}</div>
+                      <div class="menu-sub">Solr ${result.qTime}ms · Total ${roundTripMs}ms</div>
+                    </div>
+                    ${showDiag && html`<span class="menu-check">✓</span>`}
+                  </button>
+                `}
+              </div>
+            `}
+          </div>
         `}
       </header>
 
@@ -785,22 +960,59 @@ function App() {
             </div>
           `}
 
-          ${((dashboard?.presets?.length || 0) > 0 || localBookmarks.length > 0 || hasFilters) && html`
+          ${dashboard && ((dashboard.presets?.length || 0) > 0 || hasViewChanges || presetFormOpen || presetNotice) && html`
             <div class="presets-bar">
-              <span class="presets-label">Quick Views:</span>
-              ${(dashboard?.presets || []).map((pr) => html`
-                <button key=${pr.id || pr.label} class="preset-pill" onClick=${() => applyPreset(pr)}>
-                  ${pr.label}
+              <span class="presets-label">Presets:</span>
+              ${(dashboard.presets || []).map((pr) => {
+                const key = pr.id || pr.label;
+                const isActive = activePresetId === key;
+                return html`
+                  <span key=${key} class="preset-pill ${isActive ? "preset-active" : ""}">
+                    <button type="button" class="preset-apply-btn" onClick=${() => applyPreset(pr)}>
+                      ${pr.label}
+                    </button>
+                    <button
+                      type="button"
+                      class="preset-del"
+                      onClick=${() => removePreset(key)}
+                      title="Remove preset from dashboard YAML"
+                    >×</button>
+                  </span>
+                `;
+              })}
+              ${hasViewChanges && !presetFormOpen && html`
+                <button type="button" class="preset-pill preset-pin" onClick=${openSavePresetForm}>
+                  + Save to Preset
                 </button>
-              `)}
-              ${localBookmarks.map((bm) => html`
-                <span key=${bm.id} class="preset-pill preset-local">
-                  <span onClick=${() => applyPreset(bm)}>${bm.label}</span>
-                  <button class="preset-del" onClick=${() => removeBookmark(bm.id)} title="Delete bookmark">×</button>
+              `}
+              ${presetFormOpen && html`
+                <form class="preset-save-form" onSubmit=${handleSavePreset}>
+                  <input
+                    ref=${presetInputRef}
+                    class="preset-save-input"
+                    type="text"
+                    placeholder="Preset name..."
+                    value=${presetNameDraft}
+                    onInput=${(e) => setPresetNameDraft(e.target.value)}
+                    onKeyDown=${(e) => { if (e.key === "Escape") setPresetFormOpen(false); }}
+                  />
+                  <button type="submit" class="btn btn-primary preset-save-btn" disabled=${!presetNameDraft.trim()}>
+                    Save
+                  </button>
+                  <button type="button" class="btn preset-save-btn" onClick=${() => setPresetFormOpen(false)}>
+                    Cancel
+                  </button>
+                </form>
+              `}
+              ${presetNotice && html`
+                <span class="preset-notice">
+                  ${presetNotice}
+                  <button
+                    type="button"
+                    class="preset-notice-link"
+                    onClick=${() => setEditorTarget({ mode: "dashboard", title: `Full Dashboard (${dashFile})` })}
+                  >View YAML</button>
                 </span>
-              `)}
-              ${hasFilters && html`
-                <button class="preset-pill preset-pin" onClick=${saveCurrentBookmark}>+ Pin View</button>
               `}
             </div>
           `}
@@ -830,105 +1042,127 @@ function App() {
             </section>
           `}
 
-          <!-- Charts -->
-          ${result?.charts?.length > 0 && html`
-            <section class="chart-grid">
-              ${result.charts.map((ch, chartIdx) => html`
-                <${ChartCard}
-                  key=${ch.def.id}
-                  chart=${ch}
-                  onBucketClick=${handleChartClick}
-                  onEditYaml=${() => setEditorTarget({ mode: "component", section: "charts", index: chartIdx, title: `Chart: ${ch.def.title}` })}
-                />
-              `)}
-            </section>
-          `}
-
-          <!-- 2D Pivot / Cross-Tab Matrices -->
-          ${(result?.pivots || []).map((pv, pivotIdx) => html`
-            <${PivotCard}
-              key=${pv.def.id}
-              pivot=${pv}
-              onCellClick=${refinePair}
-              onSingleRefine=${toggleTerm}
-              onEditYaml=${() => setEditorTarget({ mode: "component", section: "pivots", index: pivotIdx, title: `Pivot: ${pv.def.title}` })}
-            />
-          `)}
-
-          <!-- Records Table -->
-          ${result && dashboard?.records_table && html`
-            <section class="card">
-              <div class="card-header">
-                <span>
-                  ${`${navState?.rollup ? "Rolled-Up Entities" : "Matching Records"} (${result.numFound.toLocaleString()})`}
-                </span>
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <span style="font-size:12px; color:#64748b; font-weight:400;">
-                    Sort: ${navState.sort}
-                  </span>
-                  <button class="btn" disabled=${exporting} onClick=${handleExportCsv} title="Download up to 50,000 filtered rows directly from Solr as CSV">
-                    ${exporting ? "Exporting..." : "Export CSV"}
-                  </button>
-                  <button
-                    class="yaml-edit-btn"
-                    onClick=${() => setEditorTarget({ mode: "component", section: "records_table", title: "Records Table" })}
-                    title="Edit records_table YAML"
-                  >YAML</button>
-                </div>
-              </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      ${(dashboard.records_table.columns || []).map((col) => html`
-                        <th onClick=${() => toggleSort(col.field)}>
-                          ${col.label}
-                          ${navState.sort === `${col.field} desc` ? " ▼" : navState.sort === `${col.field} asc` ? " ▲" : ""}
-                        </th>
+          <!-- Main Sections in exact YAML key order (charts, pivots, records_table) -->
+          ${orderedSections.map((sec) => {
+            if (sec === "charts" && chartRows.length > 0) {
+              return html`
+                <div class="chart-rows" key="sec-charts">
+                  ${chartRows.map((row, rowIdx) => html`
+                    <section class="chart-grid" key=${`chart-row-${rowIdx}`}>
+                      ${row.map((ch) => html`
+                        <${ChartCard}
+                          key=${ch.def.id || ch.chartIndex}
+                          chart=${ch}
+                          onBucketClick=${handleChartClick}
+                          onEditYaml=${() => setEditorTarget({
+                            mode: "component",
+                            section: "charts",
+                            index: ch.chartIndex,
+                            title: `Chart: ${ch.def.title}`,
+                          })}
+                        />
                       `)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${result.docs.map((doc) => html`
-                      <tr key=${doc.id} class="row-clickable" onClick=${() => setSelectedDoc(doc)}>
-                        ${(dashboard.records_table.columns || []).map((col) => {
-                          const rawVal = Array.isArray(doc[col.field]) ? doc[col.field].join(", ") : doc[col.field];
-                          const hlVal = result.highlighting?.[doc.id]?.[col.field]?.[0];
-                          const isNumeric = col.format === "currency" || col.format === "integer" || col.format === "number";
-                          return html`
-                            <td class=${isNumeric ? "td-num" : "td-text"} title=${rawVal ?? ""}>
-                              ${hlVal
-                                ? renderHighlighted(hlVal)
-                                : col.format
-                                  ? formatValue(rawVal, col.format === "currency" ? "currency_full" : col.format)
-                                  : (rawVal ?? "—")}
-                            </td>
-                          `;
-                        })}
-                      </tr>
-                    `)}
-                  </tbody>
-                </table>
-              </div>
-              <div class="pagination">
-                <span>
-                  Page ${(navState.page || 0) + 1} of ${totalPages.toLocaleString()}
-                </span>
-                <div style="display:flex; gap:6px;">
-                  <button
-                    class="btn"
-                    disabled=${(navState.page || 0) <= 0}
-                    onClick=${() => setNavState((p) => ({ ...p, page: Math.max(0, p.page - 1) }))}
-                  >Previous</button>
-                  <button
-                    class="btn"
-                    disabled=${(navState.page || 0) + 1 >= totalPages}
-                    onClick=${() => setNavState((p) => ({ ...p, page: p.page + 1 }))}
-                  >Next</button>
+                    </section>
+                  `)}
                 </div>
-              </div>
-            </section>
-          `}
+              `;
+            }
+
+            if (sec === "pivots" && (result?.pivots?.length || 0) > 0) {
+              return result.pivots.map((pv, pivotIdx) => html`
+                <${PivotCard}
+                  key=${pv.def.id || `pivot-${pivotIdx}`}
+                  pivot=${pv}
+                  onCellClick=${refinePair}
+                  onSingleRefine=${toggleTerm}
+                  onEditYaml=${() => setEditorTarget({
+                    mode: "component",
+                    section: "pivots",
+                    index: pivotIdx,
+                    title: `Pivot: ${pv.def.title}`,
+                  })}
+                />
+              `);
+            }
+
+            if (sec === "records_table" && result && dashboard?.records_table) {
+              return html`
+                <section class="card" key="sec-records-table">
+                  <div class="card-header">
+                    <span>
+                      ${`${navState?.rollup ? "Rolled-Up Entities" : "Matching Records"} (${result.numFound.toLocaleString()})`}
+                    </span>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <span style="font-size:12px; color:#64748b; font-weight:400;">
+                        Sort: ${navState.sort}
+                      </span>
+                      <button class="btn" disabled=${exporting} onClick=${handleExportCsv} title="Download up to 50,000 filtered rows directly from Solr as CSV">
+                        ${exporting ? "Exporting..." : "Export CSV"}
+                      </button>
+                      <button
+                        class="yaml-edit-btn"
+                        onClick=${() => setEditorTarget({ mode: "component", section: "records_table", title: "Records Table" })}
+                        title="Edit records_table YAML"
+                      >YAML</button>
+                    </div>
+                  </div>
+                  <div class="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          ${(dashboard.records_table.columns || []).map((col) => html`
+                            <th onClick=${() => toggleSort(col.field)}>
+                              ${col.label}
+                              ${navState.sort === `${col.field} desc` ? " ▼" : navState.sort === `${col.field} asc` ? " ▲" : ""}
+                            </th>
+                          `)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${result.docs.map((doc) => html`
+                          <tr key=${doc.id} class="row-clickable" onClick=${() => setSelectedDoc(doc)}>
+                            ${(dashboard.records_table.columns || []).map((col) => {
+                              const rawVal = Array.isArray(doc[col.field]) ? doc[col.field].join(", ") : doc[col.field];
+                              const hlVal = result.highlighting?.[doc.id]?.[col.field]?.[0];
+                              const isNumeric = col.format === "currency" || col.format === "integer" || col.format === "number";
+                              return html`
+                                <td class=${isNumeric ? "td-num" : "td-text"} title=${rawVal ?? ""}>
+                                  ${hlVal
+                                    ? renderHighlighted(hlVal)
+                                    : col.format
+                                      ? formatValue(rawVal, col.format === "currency" ? "currency_full" : col.format)
+                                      : (rawVal ?? "—")}
+                                </td>
+                              `;
+                            })}
+                          </tr>
+                        `)}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="pagination">
+                    <span>
+                      Page ${(navState.page || 0) + 1} of ${totalPages.toLocaleString()}
+                    </span>
+                    <div style="display:flex; gap:6px;">
+                      <button
+                        class="btn"
+                        disabled=${(navState.page || 0) <= 0}
+                        onClick=${() => setNavState((p) => ({ ...p, page: Math.max(0, p.page - 1) }))}
+                      >Previous</button>
+                      <button
+                        class="btn"
+                        disabled=${(navState.page || 0) + 1 >= totalPages}
+                        onClick=${() => setNavState((p) => ({ ...p, page: p.page + 1 }))}
+                      >Next</button>
+                    </div>
+                  </div>
+                </section>
+              `;
+            }
+
+            return null;
+          })}
         </main>
       </div>
 

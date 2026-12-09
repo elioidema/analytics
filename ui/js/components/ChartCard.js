@@ -13,8 +13,14 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
     instanceRef.current = inst;
     const onResize = () => inst.resize();
     window.addEventListener("resize", onResize);
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => inst.resize());
+      ro.observe(containerRef.current);
+    }
     return () => {
       window.removeEventListener("resize", onResize);
+      if (ro) ro.disconnect();
       inst.dispose();
       instanceRef.current = null;
     };
@@ -193,12 +199,9 @@ export function ChartCard({ chart, onBucketClick, onEditYaml }) {
     <div class="card">
       <div class="card-header">
         <span>${chart.def.title}</span>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span style="font-size:11px; color:#64748b; font-weight:400;">Click to refine</span>
-          ${onEditYaml && html`
-            <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this chart's YAML">YAML</button>
-          `}
-        </div>
+        ${onEditYaml && html`
+          <button class="yaml-edit-btn" onClick=${onEditYaml} title="Edit this chart's YAML">YAML</button>
+        `}
       </div>
       <div class="chart-canvas" ref=${containerRef}></div>
     </div>

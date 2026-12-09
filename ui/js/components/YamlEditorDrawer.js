@@ -116,6 +116,7 @@ export function YamlEditorDrawer({
 
   const extractComponent = (dash, section, index) => {
     if (section === "kpis") return dash.kpis || [];
+    if (section === "presets") return dash.presets || [];
     if (section === "records_table") return dash.records_table || {};
     if (section === "facets") return (dash.facets || [])[index];
     if (section === "charts") return (dash.charts || [])[index];
@@ -178,6 +179,9 @@ export function YamlEditorDrawer({
       if (target.section === "kpis") {
         if (!Array.isArray(parsed)) throw new Error("KPIs block must be a YAML list.");
         nextDash.kpis = parsed;
+      } else if (target.section === "presets") {
+        if (!Array.isArray(parsed)) throw new Error("Presets block must be a YAML list.");
+        nextDash.presets = parsed;
       } else if (target.section === "records_table") {
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
           throw new Error("records_table must be a YAML object.");

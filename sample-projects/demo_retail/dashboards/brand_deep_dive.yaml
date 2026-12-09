@@ -55,6 +55,7 @@ charts:
   - id: top_brands_hbar
     title: Top 8 Brands by Top-Order Revenue
     type: horizontal_bar
+    newline: true
     facet: { field: dim_brand, type: terms, limit: 8, sort_by: "revenue desc" }
     metrics:
       - { id: revenue, expr: "sum(num_revenue)", label: "Revenue", format: currency }
