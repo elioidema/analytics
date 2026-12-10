@@ -155,11 +155,65 @@ export function buildSearchQuery(rawQuery, synonyms = null, minPartialLen = 4) {
     .join("");
 }
 
+function stripHierDepth(pathVal) {
+  const s = String(pathVal || "");
+  const slashIdx = s.indexOf("/");
+  return slashIdx > 0 ? s.slice(slashIdx + 1) : s;
+}
+
+export function normalizeHierPaths(val) {
+  if (!val) return [];
+  const raw = Array.isArray(val) ? val : [val];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (!item) continue;
+    const str = String(item);
+    if (!seen.has(str)) {
+      seen.add(str);
+      out.push(str);
+    }
+  }
+  return out;
+}
+
+/**
+ * Toggles a depth-prefixed hierarchy path (e.g. "1/Electronics/Audio") in a multi-select
+ * hierarchy selection while keeping selections deduplicated across ancestor/descendant edges:
+ *   - Clicking an already-selected path removes it.
+ *   - Selecting a parent removes any already-selected descendants under it.
+ *   - Selecting a child under an already-selected parent replaces the broader parent.
+ */
+export function toggleHierPath(currentVal, targetPath) {
+  const paths = normalizeHierPaths(currentVal);
+  if (!targetPath) return paths;
+  const target = String(targetPath);
+  if (paths.includes(target)) {
+    return paths.filter((p) => p !== target);
+  }
+  const targetRaw = stripHierDepth(target);
+  const filtered = paths.filter((p) => {
+    const pRaw = stripHierDepth(p);
+    if (targetRaw.startsWith(`${pRaw}/`)) return false; // drop broader ancestor
+    if (pRaw.startsWith(`${targetRaw}/`)) return false; // drop narrower descendant
+    return true;
+  });
+  return [...filtered, target];
+}
+
+export function isHierDescendantSelected(selectedVal, nodePath) {
+  const paths = normalizeHierPaths(selectedVal);
+  if (paths.length === 0 || !nodePath) return false;
+  const nodeRaw = stripHierDepth(nodePath);
+  return paths.some((p) => stripHierDepth(p).startsWith(`${nodeRaw}/`));
+}
+
 export function createInitialState(dashboard, overrides = null) {
   const base = {
     q: "",
     filters: {},          // { fieldName: string[] }
-    hierFilter: {},       // { fieldName: "1/Electronics/Audio" }
+    hierFilter: {},       // { fieldName: string[] }
+    hierBrowse: {},       // { fieldName: "0/Electronics" } (sidebar drill-down path only)
     rangeFilters: {},     // { fieldName: { start, end, label, inclusive? } }
     facetSearch: {},      // { fieldName: "son" }
     facetLimits: {},      // { fieldName: 30 }
@@ -169,11 +223,19 @@ export function createInitialState(dashboard, overrides = null) {
     page: 0,
   };
   if (!overrides) return base;
+  const normalizedHierFilter = {};
+  if (overrides.hierFilter && typeof overrides.hierFilter === "object") {
+    for (const [k, v] of Object.entries(overrides.hierFilter)) {
+      const list = normalizeHierPaths(v);
+      if (list.length > 0) normalizedHierFilter[k] = list;
+    }
+  }
   return {
     ...base,
     q: typeof overrides.q === "string" ? overrides.q : base.q,
     filters: overrides.filters && typeof overrides.filters === "object" ? overrides.filters : base.filters,
-    hierFilter: overrides.hierFilter && typeof overrides.hierFilter === "object" ? overrides.hierFilter : base.hierFilter,
+    hierFilter: normalizedHierFilter,
+    hierBrowse: overrides.hierBrowse && typeof overrides.hierBrowse === "object" ? overrides.hierBrowse : base.hierBrowse,
     rangeFilters: overrides.rangeFilters && typeof overrides.rangeFilters === "object" ? overrides.rangeFilters : base.rangeFilters,
     rollup: typeof overrides.rollup === "boolean" ? overrides.rollup : base.rollup,
     sort: typeof overrides.sort === "string" ? overrides.sort : base.sort,
@@ -193,8 +255,14 @@ function wrapScopedFq(field, rawClause, factMap) {
   return `{!tag=${field}}${rawClause}`;
 }
 
-function buildHierarchyFq(field, pathVal, factMap) {
-  const exactClause = `${field}:"${escapeSolrValue(pathVal)}"`;
+function buildHierarchyFq(field, rawPathVal, factMap, multiSelect = "OR") {
+  const paths = normalizeHierPaths(rawPathVal);
+  if (paths.length === 0) return null;
+  const joinOp = multiSelect === "AND" ? " AND " : " OR ";
+  const exactClause = paths.length === 1
+    ? `${field}:"${escapeSolrValue(paths[0])}"`
+    : `${field}:(${paths.map((p) => `"${escapeSolrValue(p)}"`).join(joinOp)})`;
+
   if (!factMap || !Array.isArray(factMap.allFacts) || factMap.allFacts.length <= 1) {
     return `{!tag=${field}}${exactClause}`;
   }
@@ -202,37 +270,55 @@ function buildHierarchyFq(field, pathVal, factMap) {
   if (!depthMap) {
     return wrapScopedFq(field, exactClause, factMap);
   }
-  const slashIdx = pathVal.indexOf("/");
-  if (slashIdx <= 0) {
-    return wrapScopedFq(field, exactClause, factMap);
-  }
-  const selectedDepth = parseInt(pathVal.slice(0, slashIdx), 10);
-  const segments = pathVal.slice(slashIdx + 1).split("/");
-  if (Number.isNaN(selectedDepth) || segments.length === 0) {
+
+  const parsedPaths = paths
+    .map((p) => {
+      const slashIdx = p.indexOf("/");
+      if (slashIdx <= 0) return null;
+      const depth = parseInt(p.slice(0, slashIdx), 10);
+      const segments = p.slice(slashIdx + 1).split("/");
+      if (Number.isNaN(depth) || segments.length === 0) return null;
+      return { depth, segments };
+    })
+    .filter(Boolean);
+
+  if (parsedPaths.length === 0) {
     return wrapScopedFq(field, exactClause, factMap);
   }
 
-  const byParentDepth = new Map();
+  const byAncestorKey = new Map();
   const missingFacts = [];
   for (const fact of factMap.allFacts) {
     const maxD = depthMap[fact];
     if (maxD === undefined) {
       missingFacts.push(fact);
-    } else if (maxD < selectedDepth) {
-      if (!byParentDepth.has(maxD)) byParentDepth.set(maxD, []);
-      byParentDepth.get(maxD).push(fact);
+      continue;
+    }
+    const pinnedAncestors = new Set();
+    for (const pp of parsedPaths) {
+      if (maxD < pp.depth) {
+        pinnedAncestors.add(`${maxD}/${pp.segments.slice(0, maxD + 1).join("/")}`);
+      }
+    }
+    if (pinnedAncestors.size > 0) {
+      const ancList = Array.from(pinnedAncestors);
+      const key = ancList.join("|");
+      if (!byAncestorKey.has(key)) byAncestorKey.set(key, { ancestors: ancList, facts: [] });
+      byAncestorKey.get(key).facts.push(fact);
     }
   }
 
-  if (byParentDepth.size === 0 && missingFacts.length === 0) {
+  if (byAncestorKey.size === 0 && missingFacts.length === 0) {
     return `{!tag=${field}}${exactClause}`;
   }
 
   const branches = [exactClause];
-  for (const [parentDepth, facts] of byParentDepth.entries()) {
-    const ancestorPath = `${parentDepth}/${segments.slice(0, parentDepth + 1).join("/")}`;
+  for (const { ancestors, facts } of byAncestorKey.values()) {
     const factExpr = facts.map((f) => `"${escapeSolrValue(f)}"`).join(" OR ");
-    branches.push(`(dim_fact_type:(${factExpr}) AND ${field}:"${escapeSolrValue(ancestorPath)}")`);
+    const ancExpr = ancestors.length === 1
+      ? `${field}:"${escapeSolrValue(ancestors[0])}"`
+      : `${field}:(${ancestors.map((a) => `"${escapeSolrValue(a)}"`).join(" OR ")})`;
+    branches.push(`(dim_fact_type:(${factExpr}) AND ${ancExpr})`);
   }
   if (missingFacts.length > 0) {
     const missingExpr = missingFacts.map((f) => `"${escapeSolrValue(f)}"`).join(" OR ");
@@ -249,22 +335,28 @@ export function describeFilterScope(field, factMap, hierVal = null) {
   if (!factMap || !Array.isArray(factMap.allFacts) || factMap.allFacts.length <= 1 || field === "dim_fact_type") {
     return null;
   }
-  if (hierVal && factMap.hierMaxDepth?.[field]) {
-    const slashIdx = hierVal.indexOf("/");
-    const selectedDepth = slashIdx > 0 ? parseInt(hierVal.slice(0, slashIdx), 10) : -1;
-    const segments = slashIdx > 0 ? hierVal.slice(slashIdx + 1).split("/") : [];
+  const hierPaths = normalizeHierPaths(hierVal);
+  if (hierPaths.length > 0 && factMap.hierMaxDepth?.[field]) {
     const depthMap = factMap.hierMaxDepth[field];
     const pinnedFacts = [];
-    let parentLabel = "";
+    const parentLabels = new Set();
     for (const fact of factMap.allFacts) {
       const maxD = depthMap[fact];
-      if (maxD !== undefined && maxD < selectedDepth) {
-        pinnedFacts.push(fact);
-        parentLabel = segments.slice(0, maxD + 1).join(" › ");
+      if (maxD === undefined) continue;
+      let factPinned = false;
+      for (const hv of hierPaths) {
+        const slashIdx = hv.indexOf("/");
+        const selectedDepth = slashIdx > 0 ? parseInt(hv.slice(0, slashIdx), 10) : -1;
+        const segments = slashIdx > 0 ? hv.slice(slashIdx + 1).split("/") : [];
+        if (maxD < selectedDepth && segments.length > 0) {
+          factPinned = true;
+          parentLabels.add(segments.slice(0, maxD + 1).join(" › "));
+        }
       }
+      if (factPinned) pinnedFacts.push(fact);
     }
     if (pinnedFacts.length > 0) {
-      return { kind: "hier_pinned", facts: pinnedFacts, parentLabel };
+      return { kind: "hier_pinned", facts: pinnedFacts, parentLabel: Array.from(parentLabels).join(", ") };
     }
   }
   const owners = factMap.fieldOwners?.[field];
@@ -290,8 +382,9 @@ function buildFilterQueries(dashboard, state, factMap = null) {
   }
 
   for (const [field, pathVal] of Object.entries(state.hierFilter || {})) {
-    if (!pathVal) continue;
-    fq.push(buildHierarchyFq(field, pathVal, factMap));
+    const fDef = (dashboard.facets || []).find((f) => f.field === field);
+    const hierFq = buildHierarchyFq(field, pathVal, factMap, fDef?.multi_select || "OR");
+    if (hierFq) fq.push(hierFq);
   }
 
   for (const [field, range] of Object.entries(state.rangeFilters || {})) {
@@ -372,7 +465,7 @@ export function compileSolrQuery(dashboard, state, schemaFields = [], factMap = 
   for (const f of dashboard.facets || []) {
     const key = `f_${f.field}`;
     const fType = f.type || "terms";
-    const multiSelect = f.multi_select || (fType === "hierarchy" ? "AND" : "OR");
+    const multiSelect = f.multi_select || "OR";
     const metricCompiled = f.metric ? compileMetricExpr(f.metric) : null;
     const subFacet = metricCompiled && metricCompiled.kind !== "global_count" ? { m: metricCompiled.solrFacet } : undefined;
     const excludeTag = multiSelect === "OR" || fType === "range" || fType === "date_range" ? f.field : null;
@@ -382,12 +475,14 @@ export function compileSolrQuery(dashboard, state, schemaFields = [], factMap = 
     const limit = state.facetLimits?.[f.field] || f.limit || 15;
 
     if (fType === "hierarchy") {
-      const activePath = state.hierFilter?.[f.field];
+      const browsePath = state.hierBrowse !== undefined
+        ? state.hierBrowse?.[f.field]
+        : (typeof state.hierFilter?.[f.field] === "string" ? state.hierFilter[f.field] : null);
       let prefix = "0/";
-      if (activePath) {
-        const slashIdx = activePath.indexOf("/");
-        const depth = parseInt(activePath.slice(0, slashIdx), 10);
-        const rawPath = activePath.slice(slashIdx + 1);
+      if (browsePath) {
+        const slashIdx = browsePath.indexOf("/");
+        const depth = parseInt(browsePath.slice(0, slashIdx), 10);
+        const rawPath = browsePath.slice(slashIdx + 1);
         prefix = `${depth + 1}/${rawPath}/`;
       }
       const obj = {
@@ -399,6 +494,7 @@ export function compileSolrQuery(dashboard, state, schemaFields = [], factMap = 
         mincount: 1,
         sort: sortClause,
       };
+      if (excludeTag) obj.domain = { excludeTags: excludeTag };
       if (subFacet) obj.facet = subFacet;
       facet[key] = obj;
     } else if (f.type === "range" || f.type === "date_range") {

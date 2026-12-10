@@ -12,6 +12,9 @@ import {
   compileTypeaheadQuery,
   buildCsvExportParams,
   parseSolrResponse,
+  normalizeHierPaths,
+  toggleHierPath,
+  isHierDescendantSelected,
 } from "../js/solr-compiler.js";
 import { getFormatOptions } from "../js/metrics.js";
 
@@ -93,6 +96,7 @@ test("compileSolrQuery handles synonyms, implicit OR facets, hierarchy prefix, b
     q: "anc",
     filters: { dim_brand: ["Sony", "Bose"] },
     hierFilter: { hier_category: "0/Electronics" },
+    hierBrowse: { hier_category: "0/Electronics" },
     rangeFilters: { num_price: { start: 500, end: 1000, inclusive: true } },
     rollup: true,
   });
@@ -113,7 +117,7 @@ test("compileSolrQuery handles synonyms, implicit OR facets, hierarchy prefix, b
   assert.ok(solrPayload.facet.__baseline, "Filtered state should emit __baseline facet for share-of-total");
   assert.deepEqual(solrPayload.facet.f_dim_brand.domain, { excludeTags: "dim_brand" });
   assert.equal(solrPayload.facet.f_hier_category.prefix, "1/Electronics/");
-  assert.equal(solrPayload.facet.f_hier_category.domain, undefined);
+  assert.deepEqual(solrPayload.facet.f_hier_category.domain, { excludeTags: "hier_category" });
 
   // Charts & Pivots
   assert.equal(solrPayload.facet.c_undefined, undefined, "type: newline must not emit a Solr facet");
@@ -409,4 +413,66 @@ test("multi-fact scoped filter rewriting and hierarchy ancestor fallback keep co
     parentLabel: "Technology › Engineering",
   });
   assert.equal(describeFilterScope("hier_org", factMap, "1/Technology/Engineering"), null);
+});
+
+test("multi-select hierarchy supports sibling/cross-branch selection, ancestor/descendant dedupe, excludeTags, and multi-fact parent pinning", () => {
+  // 1. toggleHierPath sibling selection, cross-branch selection, parent/child dedupe, and deselect
+  let sel = toggleHierPath([], "0/Electronics");
+  assert.deepEqual(sel, ["0/Electronics"]);
+  sel = toggleHierPath(sel, "0/Home");
+  assert.deepEqual(sel, ["0/Electronics", "0/Home"]);
+
+  // Selecting child under Electronics narrows Electronics -> Audio while keeping Home
+  sel = toggleHierPath(sel, "1/Electronics/Audio");
+  assert.deepEqual(sel, ["0/Home", "1/Electronics/Audio"]);
+  assert.equal(isHierDescendantSelected(sel, "0/Electronics"), true);
+  assert.equal(isHierDescendantSelected(sel, "0/Home"), false);
+
+  // Adding a sibling under Electronics keeps both Audio and Laptops + Home
+  sel = toggleHierPath(sel, "1/Electronics/Laptops");
+  assert.deepEqual(sel, ["0/Home", "1/Electronics/Audio", "1/Electronics/Laptops"]);
+
+  // Selecting parent Electronics removes both Electronics descendants (Audio & Laptops)
+  sel = toggleHierPath(sel, "0/Electronics");
+  assert.deepEqual(sel, ["0/Home", "0/Electronics"]);
+
+  // Clicking an already-selected node deselects it
+  sel = toggleHierPath(sel, "0/Home");
+  assert.deepEqual(sel, ["0/Electronics"]);
+  assert.deepEqual(normalizeHierPaths("0/Electronics"), ["0/Electronics"]);
+
+  // 2. Multi-fact ancestor pinning with multiple selected leaf paths across branches
+  const factMap = {
+    allFacts: ["actuals", "budget"],
+    fieldOwners: { hier_org: ["actuals", "budget"] },
+    hierMaxDepth: { hier_org: { actuals: 2, budget: 1 } },
+  };
+  const dash = {
+    id: "fin",
+    kpis: [],
+    facets: [{ field: "hier_org", type: "hierarchy" }],
+    charts: [],
+    pivots: [],
+    records_table: { columns: [] },
+  };
+  const state = createInitialState(dash, {
+    hierFilter: { hier_org: ["2/Technology/Engineering/Platform", "2/Commercial/Sales/Enterprise"] },
+    hierBrowse: { hier_org: "1/Technology/Engineering" },
+  });
+  const { solrPayload } = compileSolrQuery(dash, state, [], factMap);
+  assert.equal(solrPayload.facet.f_hier_org.prefix, "2/Technology/Engineering/");
+  assert.deepEqual(solrPayload.facet.f_hier_org.domain, { excludeTags: "hier_org" });
+  assert.ok(
+    solrPayload.params.fq.includes(
+      '{!tag=hier_org}(hier_org:("2/Technology/Engineering/Platform" OR "2/Commercial/Sales/Enterprise") OR (dim_fact_type:("budget") AND hier_org:("1/Technology/Engineering" OR "1/Commercial/Sales")))'
+    )
+  );
+  assert.deepEqual(
+    describeFilterScope("hier_org", factMap, ["2/Technology/Engineering/Platform", "2/Commercial/Sales/Enterprise"]),
+    {
+      kind: "hier_pinned",
+      facts: ["budget"],
+      parentLabel: "Technology › Engineering, Commercial › Sales",
+    }
+  );
 });
