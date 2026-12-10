@@ -46,6 +46,8 @@ val distBundle by tasks.registering {
     inputs.dir(layout.projectDirectory.dir("ui"))
     inputs.dir(layout.projectDirectory.dir("solr-config"))
     inputs.dir(layout.projectDirectory.dir("sample-projects"))
+    inputs.file(layout.projectDirectory.file("LICENSE"))
+    inputs.file(layout.projectDirectory.file("NOTICE"))
     outputs.dir(distRoot)
 
     doLast {
@@ -175,6 +177,12 @@ val distBundle by tasks.registering {
             targetProj.resolve("data").mkdirs()
             targetProj.resolve("flow").mkdirs()
             targetProj.resolve("dashboards").mkdirs()
+        }
+
+        // 7. Include LICENSE and NOTICE at bundle root
+        copy {
+            from(layout.projectDirectory.file("LICENSE"), layout.projectDirectory.file("NOTICE"))
+            into(suiteDir)
         }
 
         logger.lifecycle("Portable bundle ready at: ${suiteDir.absolutePath}")

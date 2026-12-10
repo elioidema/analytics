@@ -1,0 +1,15 @@
+FacetDash
+Copyright 2026 Elio Idema (https://facetda.sh)
+
+This product is licensed under the Apache License, Version 2.0.
+
+This product includes or bundles the following third-party open-source software:
+- Apache Solr (https://solr.apache.org/) — Apache License 2.0
+- Eclipse Jetty (https://jetty.org/) — Apache License 2.0 / Eclipse Public License 2.0
+- Apache ECharts (https://echarts.apache.org/) — Apache License 2.0
+- Jackson (https://github.com/FasterXML/jackson) — Apache License 2.0
+- FastCSV (https://fastcsv.org/) — MIT License
+- Preact & HTM (https://preactjs.com/) — MIT License
+- js-yaml (https://github.com/nodeca/js-yaml) — MIT License
+
+Apache, Apache Solr, and Apache ECharts are trademarks of the Apache Software Foundation.
