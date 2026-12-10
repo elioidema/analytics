@@ -30,7 +30,7 @@ import {
 import { ChartCard } from "./components/ChartCard.js";
 import { PivotCard } from "./components/PivotCard.js";
 import { YamlEditorDrawer } from "./components/YamlEditorDrawer.js";
-import { PencilIcon, SortDescIcon } from "./components/Icons.js";
+import { PencilIcon, SortDescIcon, ClearIcon } from "./components/Icons.js";
 
 function getFieldLabel(dashboard, field) {
   if (!field) return "";
@@ -1012,10 +1012,10 @@ function App() {
                         type="button"
                         class="facet-clear-btn"
                         onClick=${() => clearFacet(def.field)}
-                        title=${t("facet.clearTooltip")}
-                        aria-label=${t("facet.clearTooltip")}
+                        title=${selectedCount > 1 ? `${t("facet.clearTooltip")} (${selectedCount})` : t("facet.clearTooltip")}
+                        aria-label=${selectedCount > 1 ? `${t("facet.clearTooltip")} (${selectedCount})` : t("facet.clearTooltip")}
                       >
-                        ${selectedCount > 1 ? `${t("facet.clear")} (${selectedCount})` : t("facet.clear")}
+                        <${ClearIcon} size=${12} />
                       </button>
                     `}
                     ${def.metric && def.type !== "range" && html`

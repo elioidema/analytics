@@ -23,7 +23,6 @@ export default {
 
   // Sidebar facets
   "facet.sortTooltip": "Toggle sort between Metric and Count",
-  "facet.clear": "Clear",
   "facet.clearTooltip": "Clear selection",
   "facet.editTooltip": "Edit this facet's YAML",
   "facet.all": "All",

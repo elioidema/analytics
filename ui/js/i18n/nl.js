@@ -23,7 +23,6 @@ export default {
 
   // Sidebar facets
   "facet.sortTooltip": "Wissel sortering tussen waarde en aantal",
-  "facet.clear": "Wissen",
   "facet.clearTooltip": "Selectie wissen",
   "facet.editTooltip": "YAML van dit filter bewerken",
   "facet.all": "Alles",

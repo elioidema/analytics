@@ -88,9 +88,9 @@ test("demo_retail loads KPIs, ECharts canvases, facet filtering, pivot clicks, a
     { timeout: 10000 }
   );
 
-  // Per-facet Clear (2) button clears the facet selection cleanly
+  // Per-facet icon clear button clears the facet selection cleanly
   const facetClearBtn = termsFacet.locator(".facet-clear-btn");
-  assert.match((await facetClearBtn.textContent()) || "", /Clear \(2\)/i);
+  assert.match((await facetClearBtn.getAttribute("aria-label")) || "", /Clear selection \(2\)/i);
   await facetClearBtn.click();
   await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length === 0, null, { timeout: 10000 });
 
