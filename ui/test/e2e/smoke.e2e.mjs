@@ -73,7 +73,7 @@ test("demo_retail loads KPIs, ECharts canvases, facet filtering, pivot clicks, a
   assert.ok(firstCanvasBox && firstCanvasBox.width > 100 && firstCanvasBox.height > 80, "Expected visible chart canvas");
 
   // Click 3 items in the same multi-select terms facet -> collapses into 1 chip ("A, B, ... (3 selected)") + shows icon clear button
-  const termsFacet = page.locator(".facet-card:has(input[type='checkbox'])").first();
+  const termsFacet = page.locator(".facet-card:has(input[type='checkbox']):not(:has(.hier-check-wrap))").first();
   await termsFacet.locator(".facet-item").nth(0).click();
   await page.waitForSelector(".breadcrumbs .chip", { timeout: 10000 });
   await page.waitForSelector(".kpi-share", { timeout: 10000 });
@@ -241,9 +241,42 @@ test("YAML Editor drawer opens on component edit, shows contextual autocomplete,
   assert.ok(addBtns >= 1, `Expected inline '+' add buttons for dashboard sections, found ${addBtns}`);
 
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => !document.querySelector(".drawer-panel"), { timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector(".drawer-panel"), null, { timeout: 5000 });
 
-  assertNoRuntimeErrors("YAML Editor drawer flow");
+  // Open Solr Query JSON from top-right ⋮ menu -> opens inside the shared drawer in read-only mode with Copy JSON button
+  await page.locator(".icon-menu-btn").click();
+  await page.locator(".topbar-menu-item", { hasText: /Solr Query JSON/i }).click();
+  await page.waitForSelector(".drawer-panel .yaml-textarea[readonly]", { timeout: 10000 });
+  const solrJsonText = await page.locator(".drawer-panel .yaml-textarea").inputValue();
+  assert.ok(solrJsonText.includes('"query"'), "Expected formatted Solr JSON inside read-only drawer");
+  assert.equal(await page.locator(".diag-pre").count(), 0, "Inline diag-pre card should no longer be rendered");
+  assert.ok((await page.locator(".drawer-footer button", { hasText: /Copy JSON/i }).count()) === 1);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".drawer-panel"), null, { timeout: 5000 });
+
+  // Multi-select hierarchy facet: check 2 root categories without drilling down, then drill into first category and check a child
+  const hierFacet = page.locator(".facet-card:has(.hier-check-wrap)").first();
+  await hierFacet.locator(".hier-check-wrap").nth(0).click();
+  await page.waitForSelector(".breadcrumbs .chip", { timeout: 10000 });
+  await hierFacet.locator(".hier-check-wrap").nth(1).click();
+  await page.waitForFunction(
+    () => {
+      const chips = [...document.querySelectorAll(".breadcrumbs .chip")];
+      return chips.length === 1 && (chips[0].textContent || "").includes(", ");
+    },
+    null,
+    { timeout: 10000 }
+  );
+
+  // Drill into first category via label click -> breadcrumb trail appears without losing selection
+  await hierFacet.locator(".facet-item .facet-label").first().click();
+  await page.waitForSelector(".hier-trail .hier-crumb", { timeout: 10000 });
+
+  // Clear entire hierarchy selection via per-facet icon button
+  await hierFacet.locator(".facet-clear-btn").click();
+  await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length === 0, null, { timeout: 10000 });
+
+  assertNoRuntimeErrors("YAML Editor, Solr Query JSON drawer, and multi-select hierarchy flow");
 });
 
 test("demo_jdbc_store rollup toggle works cleanly when core is loaded", async () => {

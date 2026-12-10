@@ -24,6 +24,7 @@ export default {
   // Sidebar facets
   "facet.sortTooltip": "Wissel sortering tussen waarde en aantal",
   "facet.clearTooltip": "Selectie wissen",
+  "facet.drillTooltip": "Onderliggende items tonen",
   "facet.editTooltip": "YAML van dit filter bewerken",
   "facet.all": "Alles",
   "facet.filterPlaceholder": "Filter {label}...",
@@ -38,7 +39,9 @@ export default {
   "facet.showLess": "Toon minder",
 
   // Query inspector & active refinements
-  "solrQuery.title": "Solr-query (JSON) — POST /solr/{project}/query",
+  "solrQuery.title": "Solr-query (JSON)",
+  "solrQuery.copyJson": "JSON kopiëren",
+  "solrQuery.copied": "Solr-query (JSON) gekopieerd naar klembord",
   "common.close": "Sluiten",
   "common.save": "Opslaan",
   "common.cancel": "Annuleren",

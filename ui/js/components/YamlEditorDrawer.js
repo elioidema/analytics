@@ -38,13 +38,15 @@ function extractComponent(dash, section, index) {
  *   - Renders inline `+` icons at the end of list sections directly inside the code editor
  */
 export function YamlEditorDrawer({
-  target,          // { mode: "component" | "dashboard" | "flow", title, section?, index? }
+  target,          // { mode: "component" | "dashboard" | "flow" | "solr_query", title, section?, index? }
   project,
   dashFile,
   dashboard,
   isDirty,
   flowYamlText,
   flowError,
+  solrQueryText,
+  solrTiming,
   schemaFields,
   t,
   onClose,
@@ -91,7 +93,9 @@ export function YamlEditorDrawer({
     if (!target) return;
 
     let initial = "";
-    if (target.mode === "flow") {
+    if (target.mode === "solr_query") {
+      initial = solrQueryText ?? "";
+    } else if (target.mode === "flow") {
       initial = flowYamlText ?? "";
     } else if (target.mode === "dashboard") {
       initial = dashboard ? dumpYaml(dashboard) : "";
@@ -107,7 +111,7 @@ export function YamlEditorDrawer({
         textareaRef.current.scrollLeft = 0;
       }
     });
-  }, [target, dashboard, flowYamlText]);
+  }, [target, dashboard, flowYamlText, solrQueryText]);
 
   const syncEditorMetrics = useCallback(() => {
     const el = textareaRef.current;
@@ -193,6 +197,10 @@ export function YamlEditorDrawer({
 
   const handleCloseWithApply = useCallback(() => {
     if (!target) return;
+    if (target.mode === "solr_query") {
+      onClose();
+      return;
+    }
     const isModified = text !== initialTextRef.current;
 
     if (!isModified) {
@@ -237,7 +245,10 @@ export function YamlEditorDrawer({
     return () => document.removeEventListener("keydown", onKey);
   }, [target, handleCloseWithApply]);
 
-  const addableSections = useMemo(() => findAddableSections(text, target), [text, target]);
+  const addableSections = useMemo(
+    () => (target?.mode === "solr_query" ? [] : findAddableSections(text, target)),
+    [text, target]
+  );
 
   if (!target) return null;
 
@@ -465,13 +476,19 @@ export function YamlEditorDrawer({
     setStatusMsg(tr("drawer.copied", { cmd }));
   };
 
+  const copySolrJson = () => {
+    navigator.clipboard?.writeText(text);
+    setStatusMsg(tr("solrQuery.copied"));
+  };
+
+  const isReadOnly = target.mode === "solr_query";
   const isFileMode = target.mode === "dashboard" || target.mode === "flow";
-  const isModified = text !== initialTextRef.current;
+  const isModified = !isReadOnly && text !== initialTextRef.current;
   const canDelete = target.mode === "component" && ["facets", "charts", "pivots"].includes(target.section);
-  const canDiscard = isModified || Boolean(parseError);
+  const canDiscard = !isReadOnly && (isModified || Boolean(parseError));
   const canReset = target.mode === "dashboard" && isDirty;
   const canDirectSave = typeof window.showSaveFilePicker === "function";
-  const showFooter = isFileMode || canDelete || canDiscard || canReset;
+  const showFooter = isReadOnly || isFileMode || canDelete || canDiscard || canReset;
 
   // Compute floating position for the autocomplete dropdown
   let acStyle = null;
@@ -498,12 +515,14 @@ export function YamlEditorDrawer({
           <div>
             <div class="drawer-title">
               ${target.title || tr("drawer.defaultTitle")}
-              ${target.mode !== "flow" && (isDirty || isModified) && html`<span class="dirty-badge">${tr("topbar.unsaved")}</span>`}
+              ${!isReadOnly && target.mode !== "flow" && (isDirty || isModified) && html`<span class="dirty-badge">${tr("topbar.unsaved")}</span>`}
             </div>
             <div class="drawer-subtitle">
-              ${target.mode === "flow"
-                ? `projects/${project}/flow/${target.fileName || "flow.yaml"}`
-                : `projects/${project}/dashboards/${dashFile}`}
+              ${isReadOnly
+                ? `POST /solr/${project}/query${solrTiming ? ` · ${solrTiming}` : ""}`
+                : target.mode === "flow"
+                  ? `projects/${project}/flow/${target.fileName || "flow.yaml"}`
+                  : `projects/${project}/dashboards/${dashFile}`}
             </div>
           </div>
           <button
@@ -525,14 +544,15 @@ export function YamlEditorDrawer({
             <span ref=${measureRef} class="yaml-measure-char" aria-hidden="true">0000000000</span>
             <textarea
               ref=${textareaRef}
-              class="yaml-textarea"
+              class="yaml-textarea ${isReadOnly ? "yaml-textarea-readonly" : ""}"
               wrap="off"
               spellCheck="false"
+              readOnly=${isReadOnly}
               value=${text}
-              onInput=${(e) => handleTextChange(e.target.value, e.target.selectionStart)}
-              onKeyDown=${handleKeyDown}
-              onKeyUp=${handleKeyUp}
-              onClick=${handleCursorClick}
+              onInput=${isReadOnly ? undefined : (e) => handleTextChange(e.target.value, e.target.selectionStart)}
+              onKeyDown=${isReadOnly ? undefined : handleKeyDown}
+              onKeyUp=${isReadOnly ? undefined : handleKeyUp}
+              onClick=${isReadOnly ? undefined : handleCursorClick}
               onScroll=${(e) => setScrollPos({ top: e.target.scrollTop, left: e.target.scrollLeft })}
               onBlur=${() => {
                 setAc(null);
@@ -653,6 +673,14 @@ export function YamlEditorDrawer({
                 </button>
               `}
             </div>
+
+            ${isReadOnly && html`
+              <div class="drawer-actions-right">
+                <button class="btn" onClick=${copySolrJson}>
+                  ${tr("solrQuery.copyJson")}
+                </button>
+              </div>
+            `}
 
             ${isFileMode && html`
               <div class="drawer-actions-right">

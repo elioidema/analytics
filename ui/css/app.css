@@ -464,6 +464,35 @@ body {
   text-decoration: underline;
 }
 
+.hier-check-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 3px 2px 0;
+  cursor: pointer;
+}
+
+.hier-child-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  margin-left: 5px;
+  vertical-align: middle;
+}
+
+.hier-drill-chevron {
+  color: #94a3b8;
+  font-size: 14px;
+  line-height: 1;
+  margin-left: 2px;
+  font-weight: 600;
+}
+.facet-item:hover .hier-drill-chevron {
+  color: var(--primary);
+}
+
 /* Main Content */
 .main-col {
   display: flex;
@@ -1054,6 +1083,12 @@ tbody tr:hover { background: #f8fafc; }
 .yaml-ac-item:hover .yaml-ac-check {
   color: #ffffff;
 }
+.yaml-textarea-readonly {
+  background: #0b1220;
+  color: #cbd5e1;
+  cursor: text;
+}
+
 .yaml-error {
   margin-top: 8px;
   padding: 8px 10px;

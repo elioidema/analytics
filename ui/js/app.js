@@ -17,6 +17,9 @@ import {
   buildCsvExportParams,
   parseSolrResponse,
   describeFilterScope,
+  normalizeHierPaths,
+  toggleHierPath,
+  isHierDescendantSelected,
 } from "./solr-compiler.js";
 import { formatValue, getFormatOptions } from "./metrics.js";
 import {
@@ -144,7 +147,6 @@ function App() {
   const [error, setError] = useState(null);
   const [roundTripMs, setRoundTripMs] = useState(0);
   const [lastPayload, setLastPayload] = useState(null);
-  const [showDiag, setShowDiag] = useState(false);
   const [selectedDoc, setSelectedDoc] = useState(null);
   const [suggestions, setSuggestions] = useState(null);
   const [exporting, setExporting] = useState(false);
@@ -411,12 +413,22 @@ function App() {
     });
   }, []);
 
-  const setHierarchy = useCallback((field, pathVal) => {
+  const toggleHierarchy = useCallback((field, pathVal) => {
     setNavState((prev) => {
+      const nextPaths = toggleHierPath(prev.hierFilter[field], pathVal);
       const nextHier = { ...prev.hierFilter };
-      if (!pathVal) delete nextHier[field];
-      else nextHier[field] = pathVal;
+      if (nextPaths.length === 0) delete nextHier[field];
+      else nextHier[field] = nextPaths;
       return { ...prev, hierFilter: nextHier, page: 0 };
+    });
+  }, []);
+
+  const browseHierarchy = useCallback((field, pathVal) => {
+    setNavState((prev) => {
+      const nextBrowse = { ...(prev.hierBrowse || {}) };
+      if (!pathVal) delete nextBrowse[field];
+      else nextBrowse[field] = pathVal;
+      return { ...prev, hierBrowse: nextBrowse };
     });
   }, []);
 
@@ -481,10 +493,26 @@ function App() {
 
   const applyPreset = (preset) => {
     if (!dashboard) return;
+    const presetBrowse = {};
+    if (preset.hierFilter && typeof preset.hierFilter === "object") {
+      for (const [field, rawVal] of Object.entries(preset.hierFilter)) {
+        const paths = normalizeHierPaths(rawVal);
+        if (paths.length === 1) {
+          const p = paths[0];
+          const slashIdx = p.indexOf("/");
+          const depth = slashIdx > 0 ? parseInt(p.slice(0, slashIdx), 10) : 0;
+          const segs = slashIdx > 0 ? p.slice(slashIdx + 1).split("/") : [];
+          if (depth > 0 && segs.length > 1) {
+            presetBrowse[field] = `${depth - 1}/${segs.slice(0, -1).join("/")}`;
+          }
+        }
+      }
+    }
     const next = createInitialState(dashboard, {
       q: preset.q || "",
       filters: preset.filters || {},
       hierFilter: preset.hierFilter || {},
+      hierBrowse: presetBrowse,
       rangeFilters: preset.rangeFilters || {},
       rollup: typeof preset.rollup === "boolean" ? preset.rollup : Boolean(dashboard.default_rollup?.enabled),
       sort: preset.sort || dashboard.records_table?.default_sort || "score desc",
@@ -957,15 +985,19 @@ function App() {
                     class="topbar-menu-item"
                     role="menuitem"
                     onClick=${() => {
-                      setShowDiag((v) => !v);
                       setShowToolsMenu(false);
+                      setEditorTarget((cur) =>
+                        cur?.mode === "solr_query"
+                          ? null
+                          : { mode: "solr_query", title: t("solrQuery.title") }
+                      );
                     }}
                   >
                     <div>
-                      <div>${showDiag ? t("topbar.hideSolrQuery") : t("topbar.solrQuery")}</div>
+                      <div>${t("topbar.solrQuery")}</div>
                       <div class="menu-sub">${t("topbar.solrQueryTiming", { solr: result.qTime, total: roundTripMs })}</div>
                     </div>
-                    ${showDiag && html`<span class="menu-check">✓</span>`}
+                    ${editorTarget?.mode === "solr_query" && html`<span class="menu-check">✓</span>`}
                   </button>
                 `}
                 <a
@@ -989,15 +1021,18 @@ function App() {
         <!-- Left Guided Navigation Sidebar -->
         <aside class="sidebar">
           ${(result?.facets || []).map(({ def, buckets, maxMetric, numBuckets }, facetIdx) => {
-            const activeHier = navState?.hierFilter?.[def.field];
-            const hierCrumbs = activeHier ? activeHier.slice(activeHier.indexOf("/") + 1).split("/") : [];
+            const selectedHierPaths = def.type === "hierarchy"
+              ? normalizeHierPaths(navState?.hierFilter?.[def.field])
+              : [];
+            const activeBrowse = def.type === "hierarchy" ? (navState?.hierBrowse?.[def.field] || "") : "";
+            const hierCrumbs = activeBrowse ? activeBrowse.slice(activeBrowse.indexOf("/") + 1).split("/") : [];
             const defaultLimit = def.limit || 15;
             const currentLimit = navState?.facetLimits?.[def.field] || defaultLimit;
             const activeSort = navState?.facetSorts?.[def.field] || def.sort_by || (def.metric ? "metric_desc" : "count_desc");
             const canShowMore = def.type !== "range" && buckets.length < numBuckets;
             const isExpanded = currentLimit > defaultLimit;
             const selectedCount = def.type === "hierarchy"
-              ? (activeHier ? 1 : 0)
+              ? selectedHierPaths.length
               : (def.type === "range" || def.type === "date_range")
                 ? (navState?.rangeFilters?.[def.field] ? 1 : 0)
                 : (navState?.filters?.[def.field] || []).length;
@@ -1046,12 +1081,12 @@ function App() {
 
                 ${def.type === "hierarchy" && hierCrumbs.length > 0 && html`
                   <div class="hier-trail">
-                    <span class="hier-crumb" onClick=${() => setHierarchy(def.field, null)}>${t("facet.all")}</span>
+                    <span class="hier-crumb" onClick=${() => browseHierarchy(def.field, null)}>${t("facet.all")}</span>
                     ${hierCrumbs.map((seg, idx) => {
                       const targetPath = `${idx}/${hierCrumbs.slice(0, idx + 1).join("/")}`;
                       return html`
                         <span>›</span>
-                        <span class="hier-crumb" onClick=${() => setHierarchy(def.field, targetPath)}>${seg}</span>
+                        <span class="hier-crumb" onClick=${() => browseHierarchy(def.field, targetPath)}>${seg}</span>
                       `;
                     })}
                   </div>
@@ -1096,16 +1131,20 @@ function App() {
                     <li style="padding:6px 8px; color:#94a3b8; font-size:12px;">${t("facet.noRefinements")}</li>
                   `}
                   ${buckets.map((b) => {
-                    const isSelected = def.type === "range" || def.type === "date_range"
-                      ? navState?.rangeFilters?.[def.field]?.start === b.val
-                      : (navState?.filters?.[def.field] || []).includes(String(b.val));
+                    const isHierarchy = def.type === "hierarchy";
+                    const isSelected = isHierarchy
+                      ? selectedHierPaths.includes(String(b.val))
+                      : def.type === "range" || def.type === "date_range"
+                        ? navState?.rangeFilters?.[def.field]?.start === b.val
+                        : (navState?.filters?.[def.field] || []).includes(String(b.val));
+                    const hasSelectedDescendant = isHierarchy && !isSelected && isHierDescendantSelected(selectedHierPaths, String(b.val));
                     const barPct = maxMetric > 0
                       ? Math.round((Number(b.metricVal ?? b.count) / maxMetric) * 100)
                       : 0;
 
-                    const onClick = () => {
-                      if (def.type === "hierarchy") {
-                        setHierarchy(def.field, String(b.val));
+                    const onRowClick = () => {
+                      if (isHierarchy) {
+                        browseHierarchy(def.field, String(b.val));
                       } else if (def.type === "range") {
                         toggleRange(def.field, b.val, Number(b.val) + Number(def.gap ?? 500), b.label);
                       } else if (def.type === "date_range") {
@@ -1120,19 +1159,33 @@ function App() {
                     };
 
                     return html`
-                      <li class="facet-item ${isSelected ? "selected" : ""}" onClick=${onClick}>
+                      <li class="facet-item ${isSelected ? "selected" : ""}" onClick=${onRowClick}>
                         <div class="facet-bar" style="width:${barPct}%"></div>
                         <div class="facet-item-left">
-                          ${def.type !== "hierarchy" && html`
+                          ${isHierarchy ? html`
+                            <span
+                              class="hier-check-wrap"
+                              onClick=${(e) => {
+                                e.stopPropagation();
+                                toggleHierarchy(def.field, String(b.val));
+                              }}
+                            >
+                              <input type="checkbox" checked=${isSelected} readOnly style="pointer-events:none" />
+                            </span>
+                          ` : html`
                             <input type="checkbox" checked=${isSelected} readOnly style="pointer-events:none" />
                           `}
-                          <span class="facet-label" title=${b.label}>${b.label}</span>
+                          <span class="facet-label" title=${isHierarchy ? `${b.label} — ${t("facet.drillTooltip")}` : b.label}>
+                            ${b.label}
+                            ${hasSelectedDescendant && html`<span class="hier-child-dot" aria-hidden="true"></span>`}
+                          </span>
                         </div>
                         <div class="facet-item-right">
                           ${b.metricVal !== null && html`
                             <span class="facet-metric">${formatValue(b.metricVal, def.metric_format || "currency", formatOpts)}</span>
                           `}
                           <span>${formatValue(b.count, "integer", formatOpts)}</span>
+                          ${isHierarchy && html`<span class="hier-drill-chevron" aria-hidden="true">›</span>`}
                         </div>
                       </li>
                     `;
@@ -1162,16 +1215,6 @@ function App() {
         <main class="main-col">
           ${error && html`<div class="error-banner">${error}</div>`}
 
-          ${showDiag && lastPayload && html`
-            <div class="card">
-              <div class="card-header">
-                <span>${t("solrQuery.title", { project })}</span>
-                <button class="btn" onClick=${() => setShowDiag(false)}>${t("common.close")}</button>
-              </div>
-              <pre class="diag-pre">${JSON.stringify(lastPayload, null, 2)}</pre>
-            </div>
-          `}
-
           ${hasFilters && html`
             <div class="breadcrumbs">
               <strong style="font-size:12px; color:#475569;">${t("filters.active")}</strong>
@@ -1181,18 +1224,34 @@ function App() {
                   <button onClick=${() => { setSearchDraft(""); setNavState((p) => ({ ...p, q: "", page: 0 })); }}>×</button>
                 </span>
               `}
-              ${Object.entries(navState.hierFilter).map(([field, val]) => {
-                const scope = describeFilterScope(field, factMap, val);
+              ${Object.entries(navState.hierFilter).map(([field, rawVal]) => {
+                const paths = normalizeHierPaths(rawVal);
+                if (paths.length === 0) return null;
+                const fieldLabel = getFieldLabel(dashboard, field);
+                const prettyPaths = paths.map((p) => p.slice(p.indexOf("/") + 1).replace(/\//g, " › "));
+                const clip = (s) => (s.length > 26 ? `${s.slice(0, 24)}…` : s);
+                const displayVal = prettyPaths.length === 1
+                  ? prettyPaths[0]
+                  : prettyPaths.length === 2
+                    ? `${clip(prettyPaths[0])}, ${clip(prettyPaths[1])}`
+                    : `${clip(prettyPaths[0])}, ${clip(prettyPaths[1])}, ... (${t("filters.multiSelected", { n: prettyPaths.length })})`;
+                const scope = describeFilterScope(field, factMap, paths);
                 const scopeTip = scope?.kind === "hier_pinned"
                   ? t("filters.scopeHierPinned", { facts: scope.facts.join(", "), parent: scope.parentLabel })
                   : scope?.kind === "fact_subset"
                     ? t("filters.scopeFactSubset", { facts: scope.facts.join(", ") })
                     : "";
+                const valuesTip = prettyPaths.length > 1 ? `${fieldLabel}: ${prettyPaths.join(", ")}` : "";
+                const fullTip = [valuesTip, scopeTip].filter(Boolean).join(" · ");
                 return html`
-                  <span class="chip" title=${scopeTip || undefined}>
-                    ${getFieldLabel(dashboard, field)}: ${val.slice(val.indexOf("/") + 1).replace(/\//g, " › ")}
+                  <span key=${field} class="chip" title=${fullTip || undefined}>
+                    ${fieldLabel}: ${displayVal}
                     ${scope && html`<span style="opacity:0.75;font-size:10.5px;">(${scope.kind === "hier_pinned" ? `${scope.facts.join(",")}: ${scope.parentLabel}` : scope.facts.join(",")})</span>`}
-                    <button onClick=${() => setHierarchy(field, null)}>×</button>
+                    <button
+                      onClick=${() => clearFacet(field)}
+                      title=${t("facet.clearTooltip")}
+                      aria-label=${t("facet.clearTooltip")}
+                    >×</button>
                   </span>
                 `;
               })}
@@ -1492,7 +1551,7 @@ function App() {
           </div>
         </div>
       `}
-      <!-- YAML Editor Slide-Over Drawer -->
+      <!-- YAML Editor & Read-Only Solr Query Slide-Over Drawer -->
       <${YamlEditorDrawer}
         target=${editorTarget}
         project=${project}
@@ -1501,6 +1560,8 @@ function App() {
         isDirty=${isDirty}
         flowYamlText=${flowYamlText}
         flowError=${flowError}
+        solrQueryText=${lastPayload ? JSON.stringify(lastPayload, null, 2) : ""}
+        solrTiming=${result ? t("topbar.solrQueryTiming", { solr: result.qTime, total: roundTripMs }) : ""}
         schemaFields=${schemaFields}
         t=${t}
         onClose=${() => setEditorTarget(null)}

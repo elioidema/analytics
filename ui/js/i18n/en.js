@@ -24,6 +24,7 @@ export default {
   // Sidebar facets
   "facet.sortTooltip": "Toggle sort between Metric and Count",
   "facet.clearTooltip": "Clear selection",
+  "facet.drillTooltip": "Show children",
   "facet.editTooltip": "Edit this facet's YAML",
   "facet.all": "All",
   "facet.filterPlaceholder": "Filter {label}...",
@@ -38,7 +39,9 @@ export default {
   "facet.showLess": "Show less",
 
   // Query inspector & active refinements
-  "solrQuery.title": "Solr Query JSON (POST /solr/{project}/query)",
+  "solrQuery.title": "Solr Query JSON",
+  "solrQuery.copyJson": "Copy JSON",
+  "solrQuery.copied": "Copied Solr Query JSON to clipboard",
   "common.close": "Close",
   "common.save": "Save",
   "common.cancel": "Cancel",
