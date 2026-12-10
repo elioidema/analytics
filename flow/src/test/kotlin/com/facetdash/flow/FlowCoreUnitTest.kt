@@ -1,5 +1,6 @@
 package com.facetdash.flow
 
+import com.facetdash.flow.demo.SyntheticDataGenerator
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir

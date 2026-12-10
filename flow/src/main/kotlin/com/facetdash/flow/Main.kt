@@ -1,5 +1,8 @@
 package com.facetdash.flow
 
+import com.facetdash.flow.demo.SyntheticDataGenerator
+import com.facetdash.flow.demo.SyntheticIndustry
+import com.facetdash.flow.demo.SyntheticLanguage
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path

@@ -1,0 +1,73 @@
+id: website_traffic
+title: Websiteverkeer & Verkeersbronnen
+description: Analyseer sessies, verkeersbronnen, landingspagina's en conversies
+language: nl
+currency: EUR
+default_search:
+  fields: ["txt_landing_page^2", "_text_"]
+  placeholder: "Zoek landingspagina's, bronnen of campagnes (bijv. blog, docs, Google)..."
+default_rollup:
+  enabled: false
+  field: rollup_id
+  sort: "int_pageviews desc"
+  label: "Groeperen op bezoeker"
+kpis:
+  - { id: sessions,        label: "Sessies",           expr: "count()", format: integer }
+  - { id: unique_visitors, label: "Unieke bezoekers",  expr: "distinct(rollup_id)", format: integer }
+  - { id: pageviews,       label: "Paginaweergaven",   expr: "sum(int_pageviews)", format: integer }
+  - { id: avg_duration,    label: "Gem. duur (sec)",   expr: "avg(num_duration_sec)", format: number }
+  - { id: conversions,     label: "Conversies",        expr: "sum(int_converted)", format: integer }
+  - { id: revenue,         label: "Omzet",             expr: "sum(num_revenue)", format: currency }
+facets:
+  - { field: hier_source,  label: "Verkeersbron",     type: hierarchy, limit: 20, metric: "sum(int_pageviews)", metric_format: integer, sort_by: count_desc }
+  - { field: hier_page,    label: "Landingspagina",   type: hierarchy, limit: 20, metric: "sum(int_pageviews)", metric_format: integer, sort_by: count_desc }
+  - { field: dim_medium,   label: "Medium",           limit: 10 }
+  - { field: dim_device,   label: "Apparaat",         limit: 6 }
+  - { field: dim_country,  label: "Land",             limit: 12, searchable: true }
+  - { field: dim_browser,  label: "Browser",          limit: 6 }
+  - { field: dim_bounced,  label: "Bounce",           limit: 4 }
+  - { field: dt_visit_date, label: "Bezoekdatum",     type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+6MONTHS" }
+charts:
+  - id: monthly_traffic
+    title: Maandelijkse sessies & paginaweergaven
+    type: line
+    facet: { field: dt_visit_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    metrics:
+      - { id: sessions,  label: "Sessies",         expr: "count()", format: integer }
+      - { id: pageviews, label: "Paginaweergaven", expr: "sum(int_pageviews)", format: integer, yAxisIndex: 1 }
+  - id: by_source
+    title: Sessies per bron
+    type: horizontal_bar
+    facet: { field: dim_source, type: terms, limit: 10, sort_by: "count desc" }
+    metrics:
+      - { id: sessions, label: "Sessies", expr: "count()", format: integer }
+  - type: newline
+  - id: monthly_by_group
+    title: Maandelijks verkeer naar kanaalgroep
+    type: stacked_area
+    facet: { field: dt_visit_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    stack_by: { field: dim_source_group, limit: 6 }
+    metrics:
+      - { id: sessions, label: "Sessies", expr: "count()", format: integer }
+pivots:
+  - id: source_x_device
+    title: Kanaalgroep × Apparaat
+    rows: { field: dim_source_group, label: "Kanaalgroep", limit: 8 }
+    cols: { field: dim_device, label: "Apparaat", limit: 4 }
+    metrics:
+      - { id: sessions,  label: "Sessies",         expr: "count()", format: integer }
+      - { id: pageviews, label: "Paginaweergaven", expr: "sum(int_pageviews)", format: integer }
+      - { id: avg_dur,   label: "Gem. duur (s)",   expr: "avg(num_duration_sec)", format: number }
+records_table:
+  page_size: 25
+  default_sort: "int_pageviews desc"
+  columns:
+    - { field: id,               label: "Sessie" }
+    - { field: dim_source,       label: "Bron" }
+    - { field: dim_medium,       label: "Medium" }
+    - { field: txt_landing_page, label: "Landingspagina" }
+    - { field: dim_device,       label: "Apparaat" }
+    - { field: dim_country,      label: "Land" }
+    - { field: int_pageviews,    label: "Weergaven", format: integer }
+    - { field: num_duration_sec, label: "Duur (s)",  format: number }
+    - { field: dt_visit_date,    label: "Datum",     format: date }

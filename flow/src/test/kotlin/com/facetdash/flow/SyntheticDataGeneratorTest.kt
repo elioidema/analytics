@@ -1,5 +1,8 @@
 package com.facetdash.flow
 
+import com.facetdash.flow.demo.SyntheticDataGenerator
+import com.facetdash.flow.demo.SyntheticIndustry
+import com.facetdash.flow.demo.SyntheticLanguage
 import de.siegmar.fastcsv.reader.CsvReader
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -55,9 +58,13 @@ class SyntheticDataGeneratorTest {
                 SyntheticDataGenerator.generate(csvCopy, 40L, industry, lang)
                 assertEquals(Files.readString(csvPath), Files.readString(csvCopy), "Output must be deterministic for $name")
 
-                // 4. Verify Dutch localization in dashboard YAML
+                // 4. Verify localization and clean UTF-8 (no mojibake) in CSV & dashboard YAML
+                val csvText = Files.readString(csvPath, StandardCharsets.UTF_8)
+                assertTrue(!csvText.contains("Ã") && !csvText.contains("â€") && !csvText.contains("\uFFFD"), "Mojibake detected in CSV for $name")
+
                 val dashFiles = Files.list(projDir.resolve("dashboards")).use { it.toList() }
                 val dashText = Files.readString(dashFiles.first(), StandardCharsets.UTF_8)
+                assertTrue(!dashText.contains("Ã") && !dashText.contains("â€") && !dashText.contains("\uFFFD"), "Mojibake detected in dashboard YAML for $name")
                 assertTrue(dashText.contains("language: ${lang.cliName}"), "Dashboard should declare language: ${lang.cliName}")
                 if (lang == SyntheticLanguage.NL) {
                     assertTrue(dashText.contains("currency: EUR"), "Dutch dashboard should default to currency: EUR")

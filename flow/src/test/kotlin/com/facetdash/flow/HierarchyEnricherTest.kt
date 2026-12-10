@@ -1,5 +1,8 @@
 package com.facetdash.flow
 
+import com.facetdash.flow.demo.SyntheticDataGenerator
+import com.facetdash.flow.demo.SyntheticIndustry
+import com.facetdash.flow.demo.SyntheticLanguage
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull

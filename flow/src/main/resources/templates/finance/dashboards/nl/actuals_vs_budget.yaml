@@ -1,0 +1,64 @@
+id: actuals_vs_budget
+title: Realisatie vs. Budget (Financiën)
+description: Vergelijk dagelijkse boekingen op team- en grootboekniveau met maandbudgetten op afdelingsniveau
+language: nl
+currency: EUR
+default_search:
+  fields: ["txt_description^3", "_text_"]
+  placeholder:
+    en: "Search invoices, vendors, or teams (e.g. AWS, Datadog, HubSpot)..."
+    nl: "Zoek facturen, leveranciers of teams (bijv. AWS, Datadog, HubSpot)..."
+kpis:
+  - { id: actuals,      label: "Realisatie",     expr: "sum(num_actual)", format: currency }
+  - { id: budget,       label: "Budget",         expr: "sum(num_budget)", format: currency }
+  - { id: variance,     label: "Afwijking",      derived: "sum(num_actual) - sum(num_budget)", format: currency }
+  - { id: utilization,  label: "Benutting",      derived: "sum(num_actual) / sum(num_budget)", format: percent }
+  - { id: tx_count,     label: "Boekingen",      expr: "count(num_actual)", format: integer }
+  - { id: budget_lines, label: "Budgetregels",   expr: "count(num_budget)", format: integer }
+facets:
+  - { field: dim_fact_type,      label: "Databron",        limit: 5 }
+  - { field: hier_period,        label: "Periode",         type: hierarchy, limit: 24, metric: "sum(num_actual)", sort_by: metric_desc }
+  - { field: hier_org,           label: "Organisatie",     type: hierarchy, limit: 20, metric: "sum(num_actual)", sort_by: metric_desc }
+  - { field: hier_account,       label: "Grootboek",       type: hierarchy, limit: 20, metric: "sum(num_actual)", sort_by: metric_desc }
+  - { field: dim_entity,         label: "Entiteit",        limit: 6, metric: "sum(num_actual)", sort_by: metric_desc }
+  - { field: dim_vendor,         label: "Leverancier",     limit: 12, searchable: true, metric: "sum(num_actual)", sort_by: metric_desc }
+  - { field: dim_budget_version, label: "Budgetversie",    limit: 6, metric: "sum(num_budget)", sort_by: metric_desc }
+  - { field: dt_day,             label: "Boekingsdatum",   type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+6MONTHS", metric: "sum(num_actual)" }
+charts:
+  - id: monthly_actuals_vs_budget
+    title: Maandelijkse realisatie vs. budget
+    type: bar
+    facet: { field: dt_month, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    metrics:
+      - { id: actuals, label: "Realisatie", expr: "sum(num_actual)", format: currency }
+      - { id: budget,  label: "Budget",     expr: "sum(num_budget)", format: currency }
+  - id: dept_actuals_vs_budget
+    title: Realisatie vs. budget per afdeling
+    type: bar
+    facet: { field: dim_department, type: terms, limit: 10, sort_by: "actuals desc" }
+    metrics:
+      - { id: actuals, label: "Realisatie", expr: "sum(num_actual)", format: currency }
+      - { id: budget,  label: "Budget",     expr: "sum(num_budget)", format: currency }
+pivots:
+  - id: dept_x_entity
+    title: Afdeling × Entiteit
+    rows: { field: dim_department, label: "Afdeling", limit: 10 }
+    cols: { field: dim_entity, label: "Entiteit", limit: 6 }
+    metrics:
+      - { id: actuals,  label: "Realisatie", expr: "sum(num_actual)",   format: currency }
+      - { id: budget,   label: "Budget",     expr: "sum(num_budget)",   format: currency }
+      - { id: tx_count, label: "Boekingen",  expr: "count(num_actual)", format: integer }
+records_table:
+  page_size: 25
+  default_sort: "dt_month desc"
+  columns:
+    - { field: dim_fact_type,      label: "Bron" }
+    - { field: dt_month,           label: "Maand",        format: date }
+    - { field: dt_day,             label: "Dag",          format: date }
+    - { field: dim_department,     label: "Afdeling" }
+    - { field: dim_team,           label: "Team" }
+    - { field: dim_account,        label: "Rekening" }
+    - { field: dim_vendor,         label: "Leverancier" }
+    - { field: txt_description,    label: "Omschrijving" }
+    - { field: num_actual,         label: "Realisatie",   format: currency }
+    - { field: num_budget,         label: "Budget",       format: currency }

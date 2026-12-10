@@ -20,6 +20,30 @@ dependencies {
     testImplementation("com.h2database:h2:2.3.232")
 }
 
+tasks.processResources {
+    // Reuse sample-projects/ YAML files directly as classpath templates (single source of truth)
+    from("../sample-projects/demo_retail/flow/flow.yaml") { into("templates/retail/flow") }
+    from("../sample-projects/demo_retail/dashboards/sales_explorer.yaml") { into("templates/retail/dashboards/en") }
+
+    from("../sample-projects/demo_helpdesk/flow/flow.yaml") { into("templates/helpdesk/flow") }
+    from("../sample-projects/demo_helpdesk/dashboards/support_overzicht.yaml") {
+        into("templates/helpdesk/dashboards/nl")
+        rename { "helpdesk_explorer.yaml" }
+    }
+
+    from("../sample-projects/demo_website/flow/flow.yaml") { into("templates/website/flow") }
+    from("../sample-projects/demo_website/dashboards/traffic_overview.yaml") {
+        into("templates/website/dashboards/en")
+        rename { "website_traffic.yaml" }
+    }
+
+    from("../sample-projects/demo_finance/flow") {
+        include("*.yaml")
+        into("templates/finance/flow")
+    }
+    from("../sample-projects/demo_finance/dashboards/actuals_vs_budget.yaml") { into("templates/finance/dashboards/en") }
+}
+
 tasks.test {
     useJUnitPlatform()
     finalizedBy(tasks.jacocoTestReport)
@@ -27,6 +51,14 @@ tasks.test {
 
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
+    // Exclude synthetic demo data generators so JaCoCo reflects true core ingestion engine coverage
+    classDirectories.setFrom(
+        files(classDirectories.files.map {
+            fileTree(it) {
+                exclude("com/facetdash/flow/demo/**")
+            }
+        })
+    )
     reports {
         xml.required.set(true)
         html.required.set(true)

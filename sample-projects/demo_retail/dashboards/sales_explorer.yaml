@@ -1,6 +1,7 @@
 id: sales_explorer
 title: Retail Sales Explorer
 description: Guided navigation & real-time faceted analytics over retail orders
+language: en
 currency: USD
 default_search:
   fields: ["txt_title^3", "_text_"]

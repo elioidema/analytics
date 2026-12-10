@@ -1,0 +1,59 @@
+id: sales_explorer
+title: Verkoopoverzicht
+description: Interactieve verkoopanalyse over bestellingen
+language: nl
+currency: EUR
+default_search:
+  fields: ["txt_title^3", "_text_"]
+  placeholder: "Zoek producten of merken (bijv. draadloos, espressomachine)..."
+default_rollup:
+  enabled: false
+  field: rollup_id
+  sort: "num_revenue desc"
+  label: "Groeperen op product (SKU)"
+kpis:
+  - { id: total_records, label: "Bestellingen", expr: "count()", format: integer }
+  - { id: total_revenue, label: "Totale omzet", expr: "sum(num_revenue)", format: currency }
+  - { id: avg_price,     label: "Gem. prijs",   expr: "avg(num_price)", format: currency }
+  - { id: unique_buyers, label: "Unieke klanten", expr: "distinct(dim_customer_id)", format: integer }
+  - { id: margin_pct,    label: "Brutomarge",   derived: "sum(num_profit) / sum(num_revenue)", format: percent }
+facets:
+  - { field: hier_category, label: "Categorie", type: hierarchy, limit: 20, metric: "sum(num_revenue)", sort_by: metric_desc }
+  - { field: dim_brand,     label: "Merk",      limit: 12, searchable: true, metric: "sum(num_revenue)", sort_by: metric_desc }
+  - { field: dim_region,    label: "Regio",     limit: 10, metric: "sum(num_revenue)", sort_by: metric_desc }
+  - { field: dim_channel,   label: "Kanaal",    limit: 10, metric: "sum(num_revenue)", sort_by: metric_desc }
+  - { field: num_price,     label: "Prijsklasse", type: range, start: 0, end: 2500, gap: 500, metric: "sum(num_revenue)" }
+  - { field: dt_order_date, label: "Besteldatum", type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+6MONTHS", metric: "sum(num_revenue)" }
+charts:
+  - id: monthly_rev
+    title: Maandelijkse omzet
+    type: line
+    facet: { field: dt_order_date, type: date_range, start: "2025-01-01T00:00:00Z", end: "2027-01-01T00:00:00Z", gap: "+1MONTH" }
+    metrics:
+      - { id: revenue, expr: "sum(num_revenue)", label: "Omzet", format: currency }
+  - id: top_brands
+    title: Top 10 merken op omzet
+    type: bar
+    facet: { field: dim_brand, type: terms, limit: 10, sort_by: "revenue desc" }
+    metrics:
+      - { id: revenue, expr: "sum(num_revenue)", label: "Omzet", format: currency }
+pivots:
+  - id: region_x_channel
+    title: Regio × Kanaal
+    rows: { field: dim_region, label: "Regio", limit: 8 }
+    cols: { field: dim_channel, label: "Kanaal", limit: 4 }
+    metrics:
+      - { id: revenue, expr: "sum(num_revenue)", label: "Omzet", format: currency }
+      - { id: orders,  expr: "count()", label: "Bestellingen", format: integer }
+records_table:
+  page_size: 25
+  default_sort: "num_revenue desc"
+  columns:
+    - { field: txt_title,     label: "Product" }
+    - { field: dim_brand,     label: "Merk" }
+    - { field: dim_region,    label: "Regio" }
+    - { field: dim_channel,   label: "Kanaal" }
+    - { field: num_price,     label: "Prijs",  format: currency }
+    - { field: int_qty,       label: "Aantal", format: integer }
+    - { field: num_revenue,   label: "Omzet",  format: currency }
+    - { field: dt_order_date, label: "Datum",  format: date }
