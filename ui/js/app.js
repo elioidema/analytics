@@ -1204,7 +1204,12 @@ function App() {
                   : "";
                 const fieldLabel = getFieldLabel(dashboard, field);
                 const isMulti = vals.length > 1;
-                const displayVal = isMulti ? t("filters.multiSelected", { n: vals.length }) : vals[0];
+                const clip = (s) => (s.length > 22 ? `${s.slice(0, 20)}…` : s);
+                const displayVal = vals.length === 1
+                  ? vals[0]
+                  : vals.length === 2
+                    ? `${clip(vals[0])}, ${clip(vals[1])}`
+                    : `${clip(vals[0])}, ${clip(vals[1])}, ... (${t("filters.multiSelected", { n: vals.length })})`;
                 const valuesTip = isMulti ? `${fieldLabel}: ${vals.join(", ")}` : "";
                 const fullTip = [valuesTip, scopeTip].filter(Boolean).join(" · ");
                 return html`

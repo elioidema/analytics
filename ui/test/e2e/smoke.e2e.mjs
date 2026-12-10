@@ -72,7 +72,7 @@ test("demo_retail loads KPIs, ECharts canvases, facet filtering, pivot clicks, a
   const firstCanvasBox = await page.locator(".chart-canvas canvas").first().boundingBox();
   assert.ok(firstCanvasBox && firstCanvasBox.width > 100 && firstCanvasBox.height > 80, "Expected visible chart canvas");
 
-  // Click 2 items in the same multi-select terms facet -> collapses into 1 active refinement chip + shows per-facet Clear button
+  // Click 3 items in the same multi-select terms facet -> collapses into 1 chip ("A, B, ... (3 selected)") + shows icon clear button
   const termsFacet = page.locator(".facet-card:has(input[type='checkbox'])").first();
   await termsFacet.locator(".facet-item").nth(0).click();
   await page.waitForSelector(".breadcrumbs .chip", { timeout: 10000 });
@@ -82,7 +82,17 @@ test("demo_retail loads KPIs, ECharts canvases, facet filtering, pivot clicks, a
   await page.waitForFunction(
     () => {
       const chips = [...document.querySelectorAll(".breadcrumbs .chip")];
-      return chips.length === 1 && /2 selected/i.test(chips[0].textContent || "");
+      return chips.length === 1 && (chips[0].textContent || "").includes(", ");
+    },
+    null,
+    { timeout: 10000 }
+  );
+
+  await termsFacet.locator(".facet-item").nth(2).click();
+  await page.waitForFunction(
+    () => {
+      const chips = [...document.querySelectorAll(".breadcrumbs .chip")];
+      return chips.length === 1 && /,\s*\.\.\.\s*\(3 selected\)/i.test(chips[0].textContent || "");
     },
     null,
     { timeout: 10000 }
@@ -90,7 +100,7 @@ test("demo_retail loads KPIs, ECharts canvases, facet filtering, pivot clicks, a
 
   // Per-facet icon clear button clears the facet selection cleanly
   const facetClearBtn = termsFacet.locator(".facet-clear-btn");
-  assert.match((await facetClearBtn.getAttribute("aria-label")) || "", /Clear selection \(2\)/i);
+  assert.match((await facetClearBtn.getAttribute("aria-label")) || "", /Clear selection \(3\)/i);
   await facetClearBtn.click();
   await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length === 0, null, { timeout: 10000 });
 
