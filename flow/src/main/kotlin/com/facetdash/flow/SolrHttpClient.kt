@@ -127,7 +127,7 @@ class SolrHttpClient(
         val qs = if (commit) "?commit=true" else "?commit=false"
         val req = HttpRequest.newBuilder()
             .uri(URI.create("$solrUrl/${encode(coreName)}/update$qs"))
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/json; charset=UTF-8")
             .timeout(Duration.ofMinutes(2))
             .POST(HttpRequest.BodyPublishers.ofByteArray(body))
             .build()
@@ -141,7 +141,7 @@ class SolrHttpClient(
         val qs = if (softCommit) "?softCommit=true" else ""
         val req = HttpRequest.newBuilder()
             .uri(URI.create("$solrUrl/${encode(coreName)}/update/json/docs$qs"))
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/json; charset=UTF-8")
             .timeout(Duration.ofMinutes(5))
             .POST(HttpRequest.BodyPublishers.ofByteArray(jsonPayload))
             .build()
@@ -154,7 +154,7 @@ class SolrHttpClient(
     fun commit(coreName: String) {
         val req = HttpRequest.newBuilder()
             .uri(URI.create("$solrUrl/${encode(coreName)}/update?commit=true&waitSearcher=true&wt=json"))
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/json; charset=UTF-8")
             .timeout(Duration.ofMinutes(5))
             .POST(HttpRequest.BodyPublishers.ofString("{}"))
             .build()
@@ -167,7 +167,7 @@ class SolrHttpClient(
     fun optimize(coreName: String, maxSegments: Int) {
         val req = HttpRequest.newBuilder()
             .uri(URI.create("$solrUrl/${encode(coreName)}/update?optimize=true&maxSegments=$maxSegments&waitSearcher=true&wt=json"))
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/json; charset=UTF-8")
             .timeout(Duration.ofMinutes(15))
             .POST(HttpRequest.BodyPublishers.ofString("{}"))
             .build()
@@ -181,7 +181,7 @@ class SolrHttpClient(
         val startNs = System.nanoTime()
         val req = HttpRequest.newBuilder()
             .uri(URI.create("$solrUrl/${encode(coreName)}/query"))
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/json; charset=UTF-8")
             .timeout(Duration.ofMinutes(2))
             .POST(HttpRequest.BodyPublishers.ofString(jsonQuery))
             .build()

@@ -886,13 +886,26 @@ class CsvIngestor(
         require(cmdCfg.exec.isNotEmpty() && cmdCfg.exec.first().isNotBlank()) {
             "command.exec must specify at least an executable."
         }
-        val resolvedCmd = cmdCfg.exec.map { raw ->
+        val rawResolvedCmd = cmdCfg.exec.map { raw ->
             val withEnv = EnvInterpolator.resolve(raw) ?: ""
             if (activeWatermark != null) withEnv.replace("\${watermark}", activeWatermark) else withEnv
+        }
+        // Ensure Java command plugins emit UTF-8 on stdout even on Windows (where System.out defaults to Cp1252/OEM)
+        val firstBin = rawResolvedCmd.firstOrNull()?.substringAfterLast('/')?.substringAfterLast('\\')?.lowercase() ?: ""
+        val resolvedCmd = if (
+            (firstBin == "java" || firstBin == "java.exe") &&
+            rawResolvedCmd.none { it.startsWith("-Dstdout.encoding=") }
+        ) {
+            listOf(rawResolvedCmd.first(), "-Dstdout.encoding=${cmdCfg.charset}") + rawResolvedCmd.drop(1)
+        } else {
+            rawResolvedCmd
         }
         val pb = ProcessBuilder(resolvedCmd)
         pb.directory(flowDir.toFile())
         val env = pb.environment()
+        env.putIfAbsent("PYTHONUTF8", "1")
+        env.putIfAbsent("PYTHONIOENCODING", cmdCfg.charset)
+        env.putIfAbsent("LANG", "C.UTF-8")
         env["FACETDASH_PROJECT"] = projectName
         if (activeWatermark != null) env["FACETDASH_WATERMARK"] = activeWatermark
         for ((k, v) in cmdCfg.env) {

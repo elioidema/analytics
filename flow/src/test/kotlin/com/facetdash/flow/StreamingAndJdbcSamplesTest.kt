@@ -103,6 +103,80 @@ class StreamingAndJdbcSamplesTest {
     }
 
     @Test
+    fun `command plugin preserves UTF-8 Unicode characters (Arabic, French, German, CJK) on stdout`(@TempDir tmp: Path) {
+        val postedBodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/solr") { ex ->
+            val path = ex.requestURI.path
+            val bodyBytes = ex.requestBody.readBytes()
+            if (path.contains("/update/json/docs")) {
+                postedBodies.add(String(bodyBytes, StandardCharsets.UTF_8))
+            }
+            val resp = if (path.endsWith("/admin/cores")) {
+                """{"responseHeader":{"status":0},"status":{"utf8_proj":{"name":"utf8_proj","index":{"numDocs":1,"sizeInBytes":1024,"segmentCount":1}}}}"""
+            } else {
+                """{"responseHeader":{"status":0}}"""
+            }
+            val out = resp.toByteArray(StandardCharsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "application/json; charset=UTF-8")
+            ex.sendResponseHeaders(200, out.size.toLong())
+            ex.responseBody.use { it.write(out) }
+        }
+        server.start()
+
+        try {
+            val projDir = tmp.resolve("utf8_proj")
+            val sourcesDir = projDir.resolve("flow/sources")
+            Files.createDirectories(sourcesDir)
+            Files.createDirectories(projDir.resolve("data/slot_a"))
+            Files.createDirectories(projDir.resolve("dashboards"))
+
+            // Plain Java script calling System.out.println without manual PrintStream wrapping —
+            // verifies CsvIngestor injects -Dstdout.encoding=UTF-8 automatically on Windows!
+            Files.writeString(
+                sourcesDir.resolve("EmitUnicode.java"),
+                """
+                public class EmitUnicode {
+                    public static void main(String[] args) {
+                        System.out.println("{\"id\":\"u1\",\"title\":\"Catégorie:Page corrigée — Œuvres\",\"comment\":\"Artikel ergänzt · العربية · 日本語\"}");
+                    }
+                }
+                """.trimIndent() + "\n",
+                StandardCharsets.UTF_8
+            )
+            Files.writeString(
+                projDir.resolve("flow/flow.yaml"),
+                """
+                mode: upsert
+                command:
+                  exec: ["java", "sources/EmitUnicode.java"]
+                stream:
+                  enabled: true
+                  flush_interval_ms: 500
+                  flush_batch_size: 10
+                mapping:
+                  id: "${'$'}{id}"
+                  txt_title: "${'$'}{title}"
+                  txt_comment: "${'$'}{comment}"
+                """.trimIndent() + "\n",
+                StandardCharsets.UTF_8
+            )
+
+            val solr = SolrHttpClient("http://127.0.0.1:${server.address.port}/solr")
+            val result = CsvIngestor(solr).run("utf8_proj", projDir)
+            assertEquals(1L, result.totalRows)
+            assertTrue(postedBodies.isNotEmpty(), "Expected JSON batch posted to Solr")
+
+            val docs = ObjectMapper().readTree(postedBodies.first())
+            val first = docs[0]
+            assertEquals("Catégorie:Page corrigée — Œuvres", first.path("txt_title").asText())
+            assertEquals("Artikel ergänzt · العربية · 日本語", first.path("txt_comment").asText())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `ingests demo_jdbc_store SQL JOIN incrementally with ISO timestamp high-watermark`() {
         val solrUrl = System.getenv("FACETDASH_SOLR_URL") ?: "http://localhost:8080/solr"
         val solr = SolrHttpClient(solrUrl)

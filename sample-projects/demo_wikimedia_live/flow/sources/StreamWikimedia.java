@@ -1,5 +1,6 @@
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -28,6 +29,8 @@ public class StreamWikimedia {
                 limit = Long.parseLong(args[++i]);
             }
         }
+
+        PrintStream utf8Out = new PrintStream(System.out, true, StandardCharsets.UTF_8);
 
         HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(15))
@@ -58,9 +61,8 @@ public class StreamWikimedia {
                         String json = line.substring(6).trim();
                         if (!json.startsWith("{") || !json.endsWith("}")) continue;
 
-                        System.out.println(json);
-                        System.out.flush();
-                        if (System.out.checkError()) return; // Downstream pipe closed cleanly
+                        utf8Out.println(json);
+                        if (utf8Out.checkError()) return; // Downstream pipe closed cleanly
 
                         emitted++;
                         if (limit > 0 && emitted >= limit) return;
