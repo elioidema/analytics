@@ -432,6 +432,25 @@ function App() {
     });
   }, []);
 
+  const clearFacet = useCallback((field) => {
+    setNavState((prev) => {
+      if (!prev) return prev;
+      const nextFilters = { ...prev.filters };
+      const nextHier = { ...prev.hierFilter };
+      const nextRanges = { ...prev.rangeFilters };
+      delete nextFilters[field];
+      delete nextHier[field];
+      delete nextRanges[field];
+      return { ...prev, filters: nextFilters, hierFilter: nextHier, rangeFilters: nextRanges, page: 0 };
+    });
+    setCustomRanges((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }, []);
+
   const applyCustomRange = (def) => {
     const draft = customRanges[def.field] || {};
     const rawMin = (draft.min ?? "").trim();
@@ -977,12 +996,28 @@ function App() {
             const activeSort = navState?.facetSorts?.[def.field] || def.sort_by || (def.metric ? "metric_desc" : "count_desc");
             const canShowMore = def.type !== "range" && buckets.length < numBuckets;
             const isExpanded = currentLimit > defaultLimit;
+            const selectedCount = def.type === "hierarchy"
+              ? (activeHier ? 1 : 0)
+              : (def.type === "range" || def.type === "date_range")
+                ? (navState?.rangeFilters?.[def.field] ? 1 : 0)
+                : (navState?.filters?.[def.field] || []).length;
 
             return html`
               <div class="facet-card" key=${def.field}>
                 <div class="facet-header">
                   <span>${def.label}</span>
                   <div style="display:flex; align-items:center; gap:5px;">
+                    ${selectedCount > 0 && html`
+                      <button
+                        type="button"
+                        class="facet-clear-btn"
+                        onClick=${() => clearFacet(def.field)}
+                        title=${t("facet.clearTooltip")}
+                        aria-label=${t("facet.clearTooltip")}
+                      >
+                        ${selectedCount > 1 ? `${t("facet.clear")} (${selectedCount})` : t("facet.clear")}
+                      </button>
+                    `}
                     ${def.metric && def.type !== "range" && html`
                       <button
                         class="facet-sort-btn"
@@ -1161,18 +1196,28 @@ function App() {
                   </span>
                 `;
               })}
-              ${Object.entries(navState.filters).flatMap(([field, vals]) => {
+              ${Object.entries(navState.filters).map(([field, vals]) => {
+                if (!vals || vals.length === 0) return null;
                 const scope = describeFilterScope(field, factMap);
                 const scopeTip = scope?.kind === "fact_subset"
                   ? t("filters.scopeFactSubset", { facts: scope.facts.join(", ") })
                   : "";
-                return vals.map((v) => html`
-                  <span class="chip" title=${scopeTip || undefined}>
-                    ${getFieldLabel(dashboard, field)}: ${v}
+                const fieldLabel = getFieldLabel(dashboard, field);
+                const isMulti = vals.length > 1;
+                const displayVal = isMulti ? t("filters.multiSelected", { n: vals.length }) : vals[0];
+                const valuesTip = isMulti ? `${fieldLabel}: ${vals.join(", ")}` : "";
+                const fullTip = [valuesTip, scopeTip].filter(Boolean).join(" · ");
+                return html`
+                  <span key=${field} class="chip" title=${fullTip || undefined}>
+                    ${fieldLabel}: ${displayVal}
                     ${scope && html`<span style="opacity:0.75;font-size:10.5px;">(${scope.facts.join(",")})</span>`}
-                    <button onClick=${() => toggleTerm(field, v)}>×</button>
+                    <button
+                      onClick=${() => (isMulti ? clearFacet(field) : toggleTerm(field, vals[0]))}
+                      title=${t("facet.clearTooltip")}
+                      aria-label=${t("facet.clearTooltip")}
+                    >×</button>
                   </span>
-                `);
+                `;
               })}
               ${Object.entries(navState.rangeFilters).map(([field, r]) => {
                 const chipLabel = formatRangeChipLabel(dashboard, field, r, formatOpts, t);

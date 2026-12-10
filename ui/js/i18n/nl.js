@@ -23,6 +23,8 @@ export default {
 
   // Sidebar facets
   "facet.sortTooltip": "Wissel sortering tussen waarde en aantal",
+  "facet.clear": "Wissen",
+  "facet.clearTooltip": "Selectie wissen",
   "facet.editTooltip": "YAML van dit filter bewerken",
   "facet.all": "Alles",
   "facet.filterPlaceholder": "Filter {label}...",
@@ -46,6 +48,7 @@ export default {
 
   "filters.active": "Actieve filters:",
   "filters.searchChip": "Zoekopdracht: \"{q}\"",
+  "filters.multiSelected": "{n} geselecteerd",
   "filters.clearAll": "Alles wissen",
   "filters.scopeFactSubset": "Geldt voor: {facts}",
   "filters.scopeHierPinned": "{facts} blijft op bovenliggend niveau: {parent}",

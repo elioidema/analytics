@@ -72,16 +72,27 @@ test("demo_retail loads KPIs, ECharts canvases, facet filtering, pivot clicks, a
   const firstCanvasBox = await page.locator(".chart-canvas canvas").first().boundingBox();
   assert.ok(firstCanvasBox && firstCanvasBox.width > 100 && firstCanvasBox.height > 80, "Expected visible chart canvas");
 
-  // Click a terms facet item -> active refinement chip & KPI share badge appear
-  await page.locator(".facet-card .facet-item").first().click();
+  // Click 2 items in the same multi-select terms facet -> collapses into 1 active refinement chip + shows per-facet Clear button
+  const termsFacet = page.locator(".facet-card:has(input[type='checkbox'])").first();
+  await termsFacet.locator(".facet-item").nth(0).click();
   await page.waitForSelector(".breadcrumbs .chip", { timeout: 10000 });
-  const chipCount = await page.locator(".breadcrumbs .chip").count();
-  assert.ok(chipCount >= 1, "Expected active refinement chip after clicking facet");
   await page.waitForSelector(".kpi-share", { timeout: 10000 });
 
-  // Clear all filters
-  await page.locator(".breadcrumbs button").last().click();
-  await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length === 0, { timeout: 10000 });
+  await termsFacet.locator(".facet-item").nth(1).click();
+  await page.waitForFunction(
+    () => {
+      const chips = [...document.querySelectorAll(".breadcrumbs .chip")];
+      return chips.length === 1 && /2 selected/i.test(chips[0].textContent || "");
+    },
+    null,
+    { timeout: 10000 }
+  );
+
+  // Per-facet Clear (2) button clears the facet selection cleanly
+  const facetClearBtn = termsFacet.locator(".facet-clear-btn");
+  assert.match((await facetClearBtn.textContent()) || "", /Clear \(2\)/i);
+  await facetClearBtn.click();
+  await page.waitForFunction(() => document.querySelectorAll(".breadcrumbs .chip").length === 0, null, { timeout: 10000 });
 
   // Click a 2D pivot heatmap cell -> filters both row & column dimensions
   const pivotCells = page.locator(".pivot-cell");
